@@ -1,0 +1,514 @@
+use crossterm::event::KeyCode;
+use ratatui::{
+    layout::{Constraint, Direction, Layout, Rect},
+    style::{Modifier, Style},
+    text::{Line, Span},
+    widgets::{Block, Borders, Clear, ListState, Paragraph},
+    Frame,
+};
+use std::sync::Arc;
+use tokio::sync::mpsc;
+use uuid::Uuid;
+
+use crate::colors::CatppuccinFrappe;
+use crate::config::{Config, SessionConfig};
+use crate::events::{AppEvent, PermissionResponse};
+use crate::session::manager::SessionManager;
+use crate::session::types::{PendingPermission, SessionStatus};
+use crate::tmux::{TmuxOps, TMUX_SERVER, TMUX_SESSION};
+use crate::tree::render;
+use crate::ui::{detail_panel, status_bar, tree_panel};
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum AppMode {
+    Normal,
+    NewSession,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum NewSessionField {
+    Name,
+    ProjectDir,
+    Group,
+}
+
+pub struct App {
+    pub session_manager: SessionManager,
+    pub rendered_lines: Vec<render::RenderedLine>,
+    pub list_state: ListState,
+    pub should_quit: bool,
+    pub selected_session_id: Option<Uuid>,
+    pub pending_permissions: Vec<PendingPermissionEntry>,
+    pub mode: AppMode,
+    pub new_session_field: NewSessionField,
+    pub input_name: String,
+    pub input_project_dir: String,
+    pub input_group: String,
+    tmux: Arc<dyn TmuxOps>,
+}
+
+#[allow(dead_code)]
+pub struct PendingPermissionEntry {
+    pub session_id: Uuid,
+    pub tool_name: String,
+    pub tool_input: String,
+    pub response_tx: tokio::sync::oneshot::Sender<PermissionResponse>,
+}
+
+impl App {
+    pub fn new(config: &Config, tx: mpsc::UnboundedSender<AppEvent>, tmux: Arc<dyn TmuxOps>) -> Self {
+        let session_manager = SessionManager::new(config, tx, tmux.clone());
+        let rendered_lines = render::build_flat_lines(&session_manager);
+        let mut list_state = ListState::default();
+        if !rendered_lines.is_empty() {
+            list_state.select(Some(0));
+        }
+        Self {
+            session_manager,
+            rendered_lines,
+            list_state,
+            should_quit: false,
+            selected_session_id: None,
+            pending_permissions: Vec::new(),
+            mode: AppMode::Normal,
+            new_session_field: NewSessionField::Name,
+            input_name: String::new(),
+            input_project_dir: String::new(),
+            input_group: String::new(),
+            tmux,
+        }
+    }
+
+    pub fn rebuild_tree(&mut self) {
+        self.rendered_lines = render::build_flat_lines(&self.session_manager);
+        if let Some(sel) = self.list_state.selected() {
+            if sel >= self.rendered_lines.len() && !self.rendered_lines.is_empty() {
+                self.list_state.select(Some(self.rendered_lines.len() - 1));
+            }
+        }
+        self.update_selected_session();
+    }
+
+    fn update_selected_session(&mut self) {
+        if let Some(sel) = self.list_state.selected() {
+            if let Some(line) = self.rendered_lines.get(sel) {
+                self.selected_session_id = line.session_id;
+            }
+        }
+    }
+
+    pub fn draw(&mut self, f: &mut Frame) {
+        let chunks = Layout::default()
+            .direction(Direction::Vertical)
+            .constraints([Constraint::Min(3), Constraint::Length(1)])
+            .split(f.area());
+
+        let main_chunks = Layout::default()
+            .direction(Direction::Horizontal)
+            .constraints([Constraint::Percentage(35), Constraint::Percentage(65)])
+            .split(chunks[0]);
+
+        tree_panel::render_tree_panel(
+            f,
+            main_chunks[0],
+            &self.rendered_lines,
+            &mut self.list_state,
+        );
+
+        let selected_session = self
+            .selected_session_id
+            .and_then(|id| self.session_manager.get(id));
+        detail_panel::render_detail_panel(f, main_chunks[1], selected_session);
+
+        let has_permission = !self.pending_permissions.is_empty();
+        status_bar::render_status_bar(f, chunks[1], has_permission, &self.mode);
+
+        if self.mode == AppMode::NewSession {
+            self.draw_new_session_dialog(f, f.area());
+        }
+    }
+
+    fn draw_new_session_dialog(&self, f: &mut Frame, area: Rect) {
+        let dialog_width = 70u16.min(area.width.saturating_sub(4));
+        let dialog_height = 11u16;
+        let x = (area.width.saturating_sub(dialog_width)) / 2;
+        let y = (area.height.saturating_sub(dialog_height)) / 2;
+        let dialog_area = Rect::new(x, y, dialog_width, dialog_height);
+
+        f.render_widget(Clear, dialog_area);
+
+        let block = Block::default()
+            .borders(Borders::ALL)
+            .border_style(Style::default().fg(CatppuccinFrappe::BLUE))
+            .title(Span::styled(
+                " New Session ",
+                Style::default()
+                    .fg(CatppuccinFrappe::BLUE)
+                    .add_modifier(Modifier::BOLD),
+            ));
+
+        let inner = block.inner(dialog_area);
+        f.render_widget(block, dialog_area);
+
+        let field_chunks = Layout::default()
+            .direction(Direction::Vertical)
+            .constraints([
+                Constraint::Length(2),
+                Constraint::Length(2),
+                Constraint::Length(2),
+                Constraint::Length(1),
+            ])
+            .split(inner);
+
+        let name_style = if self.new_session_field == NewSessionField::Name {
+            Style::default().fg(CatppuccinFrappe::YELLOW)
+        } else {
+            Style::default().fg(CatppuccinFrappe::SUBTEXT0)
+        };
+        let name_lines = vec![
+            Line::from(Span::styled("Name:", name_style)),
+            Line::from(Span::styled(
+                format!("{}_", &self.input_name),
+                Style::default().fg(CatppuccinFrappe::TEXT),
+            )),
+        ];
+        f.render_widget(Paragraph::new(name_lines), field_chunks[0]);
+
+        let dir_style = if self.new_session_field == NewSessionField::ProjectDir {
+            Style::default().fg(CatppuccinFrappe::YELLOW)
+        } else {
+            Style::default().fg(CatppuccinFrappe::SUBTEXT0)
+        };
+        let dir_lines = vec![
+            Line::from(Span::styled("Project Dir:", dir_style)),
+            Line::from(Span::styled(
+                format!("{}_", &self.input_project_dir),
+                Style::default().fg(CatppuccinFrappe::TEXT),
+            )),
+        ];
+        f.render_widget(Paragraph::new(dir_lines), field_chunks[1]);
+
+        let group_style = if self.new_session_field == NewSessionField::Group {
+            Style::default().fg(CatppuccinFrappe::YELLOW)
+        } else {
+            Style::default().fg(CatppuccinFrappe::SUBTEXT0)
+        };
+        let group_lines = vec![
+            Line::from(Span::styled("Group (optional):", group_style)),
+            Line::from(Span::styled(
+                format!("{}_", &self.input_group),
+                Style::default().fg(CatppuccinFrappe::TEXT),
+            )),
+        ];
+        f.render_widget(Paragraph::new(group_lines), field_chunks[2]);
+
+        let help = Line::from(vec![
+            Span::styled("Tab", Style::default().fg(CatppuccinFrappe::YELLOW)),
+            Span::styled(" next field  ", Style::default().fg(CatppuccinFrappe::SUBTEXT0)),
+            Span::styled("Enter", Style::default().fg(CatppuccinFrappe::GREEN)),
+            Span::styled(" create & start  ", Style::default().fg(CatppuccinFrappe::SUBTEXT0)),
+            Span::styled("Esc", Style::default().fg(CatppuccinFrappe::RED)),
+            Span::styled(" cancel", Style::default().fg(CatppuccinFrappe::SUBTEXT0)),
+        ]);
+        f.render_widget(Paragraph::new(help), field_chunks[3]);
+    }
+
+    pub fn handle_key(&mut self, key: KeyCode) -> anyhow::Result<()> {
+        match self.mode {
+            AppMode::Normal => self.handle_normal_key(key),
+            AppMode::NewSession => self.handle_new_session_key(key),
+        }
+    }
+
+    fn handle_normal_key(&mut self, key: KeyCode) -> anyhow::Result<()> {
+        match key {
+            KeyCode::Char('q') => {
+                self.should_quit = true;
+            }
+            KeyCode::Char('j') | KeyCode::Down => {
+                self.move_selection(1);
+            }
+            KeyCode::Char('k') | KeyCode::Up => {
+                self.move_selection(-1);
+            }
+            KeyCode::Enter => {
+                self.zoom_in();
+            }
+            KeyCode::Char('s') => {
+                self.start_selected()?;
+            }
+            KeyCode::Char('a') => {
+                self.respond_permission(PermissionResponse::Allow);
+            }
+            KeyCode::Char('d') => {
+                self.respond_permission(PermissionResponse::Deny);
+            }
+            KeyCode::Char('y') => {
+                self.yank_to_clipboard();
+            }
+            KeyCode::Char('S') => {
+                self.start_all()?;
+            }
+            KeyCode::Char('D') => {
+                self.delete_selected()?;
+            }
+            KeyCode::Char('n') => {
+                self.mode = AppMode::NewSession;
+                self.new_session_field = NewSessionField::Name;
+                self.input_name.clear();
+                self.input_project_dir.clear();
+                self.input_group.clear();
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    fn handle_new_session_key(&mut self, key: KeyCode) -> anyhow::Result<()> {
+        match key {
+            KeyCode::Esc => {
+                self.mode = AppMode::Normal;
+            }
+            KeyCode::Tab | KeyCode::BackTab => {
+                self.new_session_field = match (&self.new_session_field, key) {
+                    (NewSessionField::Name, KeyCode::Tab) => NewSessionField::ProjectDir,
+                    (NewSessionField::ProjectDir, KeyCode::Tab) => NewSessionField::Group,
+                    (NewSessionField::Group, KeyCode::Tab) => NewSessionField::Name,
+                    (NewSessionField::Name, KeyCode::BackTab) => NewSessionField::Group,
+                    (NewSessionField::ProjectDir, KeyCode::BackTab) => NewSessionField::Name,
+                    (NewSessionField::Group, KeyCode::BackTab) => NewSessionField::ProjectDir,
+                    _ => self.new_session_field.clone(),
+                };
+            }
+            KeyCode::Enter => {
+                self.submit_new_session()?;
+            }
+            KeyCode::Backspace => {
+                let field = self.active_input_mut();
+                field.pop();
+            }
+            KeyCode::Char(c) => {
+                let field = self.active_input_mut();
+                field.push(c);
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    fn active_input_mut(&mut self) -> &mut String {
+        match self.new_session_field {
+            NewSessionField::Name => &mut self.input_name,
+            NewSessionField::ProjectDir => &mut self.input_project_dir,
+            NewSessionField::Group => &mut self.input_group,
+        }
+    }
+
+    fn submit_new_session(&mut self) -> anyhow::Result<()> {
+        let name = self.input_name.trim().to_string();
+        let project_dir = self.input_project_dir.trim().to_string();
+        let group = self.input_group.trim().to_string();
+
+        if name.is_empty() || project_dir.is_empty() {
+            return Ok(());
+        }
+
+        let project_dir = if project_dir.starts_with('~') {
+            if let Ok(home) = std::env::var("HOME") {
+                project_dir.replacen('~', &home, 1)
+            } else {
+                project_dir
+            }
+        } else {
+            project_dir
+        };
+
+        let group = if group.is_empty() {
+            std::path::Path::new(&project_dir)
+                .file_name()
+                .map(|f| f.to_string_lossy().to_string())
+                .unwrap_or_else(|| "default".to_string())
+        } else {
+            group
+        };
+
+        let config = SessionConfig {
+            name,
+            project_dir,
+            prompt: String::new(),
+            allowed_tools: vec![],
+            group,
+            auto_start: false,
+            command: None,
+        };
+
+        let id = self.session_manager.add_session(config);
+        self.rebuild_tree();
+        self.session_manager.start_session(id)?;
+        self.rebuild_tree();
+
+        if let Some(line_idx) = self
+            .rendered_lines
+            .iter()
+            .position(|l| l.session_id == Some(id))
+        {
+            self.list_state.select(Some(line_idx));
+            self.selected_session_id = Some(id);
+        }
+
+        self.mode = AppMode::Normal;
+        Ok(())
+    }
+
+    fn move_selection(&mut self, delta: i32) {
+        let len = self.rendered_lines.len();
+        if len == 0 {
+            return;
+        }
+        let current = self.list_state.selected().unwrap_or(0) as i32;
+        let next = (current + delta).clamp(0, len as i32 - 1) as usize;
+        self.list_state.select(Some(next));
+        self.update_selected_session();
+    }
+
+    fn yank_to_clipboard(&self) {
+        let Some(id) = self.selected_session_id else {
+            return;
+        };
+        let Some(session) = self.session_manager.get(id) else {
+            return;
+        };
+        if session.captured_content.is_empty() {
+            return;
+        }
+        let content = detail_panel::cleaned_content(session);
+        let mut child = match std::process::Command::new("pbcopy")
+            .stdin(std::process::Stdio::piped())
+            .spawn()
+        {
+            Ok(c) => c,
+            Err(_) => return,
+        };
+        if let Some(mut stdin) = child.stdin.take() {
+            use std::io::Write;
+            let _ = stdin.write_all(content.as_bytes());
+        }
+        let _ = child.wait();
+    }
+
+    fn zoom_in(&self) {
+        let Some(id) = self.selected_session_id else {
+            return;
+        };
+        let Some(session) = self.session_manager.get(id) else {
+            return;
+        };
+        let Some(ref win_name) = session.tmux_window_name else {
+            return;
+        };
+        let target = format!("{}:{}", TMUX_SESSION, win_name);
+        let _ = self.tmux.select_window(TMUX_SERVER, &target);
+    }
+
+    fn start_selected(&mut self) -> anyhow::Result<()> {
+        if let Some(id) = self.selected_session_id {
+            self.session_manager.start_session(id)?;
+            self.rebuild_tree();
+        }
+        Ok(())
+    }
+
+    fn start_all(&mut self) -> anyhow::Result<()> {
+        let pending_ids: Vec<Uuid> = self
+            .session_manager
+            .sessions
+            .iter()
+            .filter(|s| s.status == SessionStatus::Pending)
+            .map(|s| s.id)
+            .collect();
+        for id in pending_ids {
+            self.session_manager.start_session(id)?;
+        }
+        self.rebuild_tree();
+        Ok(())
+    }
+
+    fn delete_selected(&mut self) -> anyhow::Result<()> {
+        if let Some(id) = self.selected_session_id {
+            // Remove any pending permissions for this session
+            self.pending_permissions.retain(|p| p.session_id != id);
+
+            self.session_manager.remove_session(id)?;
+            self.selected_session_id = None;
+            self.rebuild_tree();
+        }
+        Ok(())
+    }
+
+    fn respond_permission(&mut self, response: PermissionResponse) {
+        let idx = if let Some(sid) = self.selected_session_id {
+            self.pending_permissions
+                .iter()
+                .position(|p| p.session_id == sid)
+        } else {
+            if self.pending_permissions.is_empty() {
+                None
+            } else {
+                Some(0)
+            }
+        };
+
+        if let Some(idx) = idx {
+            let entry = self.pending_permissions.remove(idx);
+            let _ = entry.response_tx.send(response);
+
+            if let Some(session) = self.session_manager.get_mut(entry.session_id) {
+                session.pending_permission = None;
+                session.status = SessionStatus::Running;
+            }
+            self.rebuild_tree();
+        }
+    }
+
+    pub fn handle_app_event(&mut self, event: AppEvent) {
+        match event {
+            AppEvent::PollTick => {
+                self.session_manager.poll_sessions();
+                self.rebuild_tree();
+            }
+            AppEvent::SessionStatusChanged { session_id, status } => {
+                self.session_manager.set_status(session_id, status);
+                self.rebuild_tree();
+            }
+            AppEvent::SessionExited {
+                session_id,
+                exit_code,
+            } => {
+                self.session_manager.handle_exit(session_id, exit_code);
+                self.rebuild_tree();
+            }
+            AppEvent::PermissionRequest {
+                session_id,
+                tool_name,
+                tool_input,
+                response_tx,
+            } => {
+                if let Some(session) = self.session_manager.get_mut(session_id) {
+                    session.status = SessionStatus::PermissionNeeded;
+                    session.pending_permission = Some(PendingPermission {
+                        tool_name: tool_name.clone(),
+                        tool_input: tool_input.clone(),
+                    });
+                }
+                self.pending_permissions.push(PendingPermissionEntry {
+                    session_id,
+                    tool_name,
+                    tool_input,
+                    response_tx,
+                });
+                self.rebuild_tree();
+            }
+            AppEvent::Key(_) | AppEvent::Tick => {}
+        }
+    }
+}

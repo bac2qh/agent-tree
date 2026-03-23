@@ -1,0 +1,25 @@
+hook_port = 19280
+
+[[sessions]]
+name = "refactor auth"
+project_dir = "."
+prompt = ""
+group = "project-alpha"
+auto_start = true
+command = "./mock_claude.sh"
+
+[[sessions]]
+name = "add tests"
+project_dir = "."
+prompt = ""
+group = "project-alpha"
+auto_start = false
+command = "./mock_claude.sh"
+
+[[sessions]]
+name = "migrate DB"
+project_dir = "."
+prompt = ""
+group = "project-beta"
+auto_start = false
+command = "./mock_claude_slow.sh"
