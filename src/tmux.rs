@@ -30,6 +30,11 @@ pub trait TmuxOps: Send + Sync {
     #[allow(dead_code)]
     fn list_windows(&self, server: &str, session: &str) -> Result<Vec<String>>;
     fn attach(&self, server: &str, session: &str) -> Result<()>;
+    fn join_pane(&self, server: &str, src: &str, dst: &str, size_percent: u16) -> Result<()>;
+    fn break_pane(&self, server: &str, src: &str, new_window_name: &str) -> Result<()>;
+    fn select_pane(&self, server: &str, target: &str) -> Result<()>;
+    fn bind_key(&self, server: &str, key: &str, command: &str) -> Result<()>;
+    fn unbind_key(&self, server: &str, key: &str) -> Result<()>;
 }
 
 pub struct RealTmuxOps;
@@ -182,6 +187,64 @@ impl TmuxOps for RealTmuxOps {
         }
         Ok(())
     }
+
+    fn join_pane(&self, server: &str, src: &str, dst: &str, size_percent: u16) -> Result<()> {
+        let output = std::process::Command::new("tmux")
+            .args([
+                "-L", server, "join-pane", "-h", "-s", src, "-t", dst,
+                "-l", &format!("{}%", size_percent),
+            ])
+            .output()?;
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            anyhow::bail!("Failed to join pane: {}", stderr);
+        }
+        Ok(())
+    }
+
+    fn break_pane(&self, server: &str, src: &str, new_window_name: &str) -> Result<()> {
+        let output = std::process::Command::new("tmux")
+            .args(["-L", server, "break-pane", "-d", "-s", src, "-n", new_window_name])
+            .output()?;
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            anyhow::bail!("Failed to break pane: {}", stderr);
+        }
+        Ok(())
+    }
+
+    fn select_pane(&self, server: &str, target: &str) -> Result<()> {
+        let output = std::process::Command::new("tmux")
+            .args(["-L", server, "select-pane", "-t", target])
+            .output()?;
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            anyhow::bail!("Failed to select pane: {}", stderr);
+        }
+        Ok(())
+    }
+
+    fn bind_key(&self, server: &str, key: &str, command: &str) -> Result<()> {
+        let output = std::process::Command::new("tmux")
+            .args(["-L", server, "bind-key", key, "run-shell", command])
+            .output()?;
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            anyhow::bail!("Failed to bind key: {}", stderr);
+        }
+        Ok(())
+    }
+
+    fn unbind_key(&self, server: &str, key: &str) -> Result<()> {
+        let output = std::process::Command::new("tmux")
+            .args(["-L", server, "unbind-key", key])
+            .output()?;
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            anyhow::bail!("Failed to unbind key: {}", stderr);
+        }
+        Ok(())
+    }
 }
 
 #[allow(dead_code)]
@@ -269,6 +332,26 @@ impl TmuxOps for MockTmuxOps {
     }
 
     fn attach(&self, _server: &str, _session: &str) -> Result<()> {
+        Ok(())
+    }
+
+    fn join_pane(&self, _server: &str, _src: &str, _dst: &str, _size_percent: u16) -> Result<()> {
+        Ok(())
+    }
+
+    fn break_pane(&self, _server: &str, _src: &str, _new_window_name: &str) -> Result<()> {
+        Ok(())
+    }
+
+    fn select_pane(&self, _server: &str, _target: &str) -> Result<()> {
+        Ok(())
+    }
+
+    fn bind_key(&self, _server: &str, _key: &str, _command: &str) -> Result<()> {
+        Ok(())
+    }
+
+    fn unbind_key(&self, _server: &str, _key: &str) -> Result<()> {
         Ok(())
     }
 }

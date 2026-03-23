@@ -114,7 +114,7 @@ impl SessionManager {
             self.refresh_git_info();
         }
 
-        let running_ids: Vec<(Uuid, String)> = self
+        let running_ids: Vec<(Uuid, String, bool)> = self
             .sessions
             .iter()
             .filter(|s| {
@@ -126,11 +126,22 @@ impl SessionManager {
             .filter_map(|s| {
                 s.tmux_window_name
                     .as_ref()
-                    .map(|w| (s.id, w.clone()))
+                    .map(|w| (s.id, w.clone(), s.docked))
             })
             .collect();
 
-        for (id, win_name) in running_ids {
+        for (id, win_name, docked) in running_ids {
+            if docked {
+                // Docked session: its pane lives inside the TUI window as pane 1
+                let target = format!("{}:{}.1", TMUX_SESSION, crate::tmux::TUI_WINDOW);
+                if let Ok(content) = self.tmux.capture_pane(TMUX_SERVER, &target, 200) {
+                    if let Some(session) = self.get_mut(id) {
+                        session.update_captured_content(content);
+                    }
+                }
+                continue;
+            }
+
             let target = format!("{}:{}", TMUX_SESSION, win_name);
 
             // Check if window still exists

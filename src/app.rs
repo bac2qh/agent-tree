@@ -23,6 +23,7 @@ use crate::ui::{detail_panel, status_bar, tree_panel};
 pub enum AppMode {
     Normal,
     NewSession,
+    Docked { session_id: Uuid, window_name: String },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -103,22 +104,34 @@ impl App {
             .constraints([Constraint::Min(3), Constraint::Length(1)])
             .split(f.area());
 
-        let main_chunks = Layout::default()
-            .direction(Direction::Horizontal)
-            .constraints([Constraint::Percentage(35), Constraint::Percentage(65)])
-            .split(chunks[0]);
+        let is_docked = matches!(self.mode, AppMode::Docked { .. });
 
-        tree_panel::render_tree_panel(
-            f,
-            main_chunks[0],
-            &self.rendered_lines,
-            &mut self.list_state,
-        );
+        if is_docked {
+            // Docked mode: tree panel takes full width, tmux provides the detail pane
+            tree_panel::render_tree_panel(
+                f,
+                chunks[0],
+                &self.rendered_lines,
+                &mut self.list_state,
+            );
+        } else {
+            let main_chunks = Layout::default()
+                .direction(Direction::Horizontal)
+                .constraints([Constraint::Percentage(35), Constraint::Percentage(65)])
+                .split(chunks[0]);
 
-        let selected_session = self
-            .selected_session_id
-            .and_then(|id| self.session_manager.get(id));
-        detail_panel::render_detail_panel(f, main_chunks[1], selected_session);
+            tree_panel::render_tree_panel(
+                f,
+                main_chunks[0],
+                &self.rendered_lines,
+                &mut self.list_state,
+            );
+
+            let selected_session = self
+                .selected_session_id
+                .and_then(|id| self.session_manager.get(id));
+            detail_panel::render_detail_panel(f, main_chunks[1], selected_session);
+        }
 
         let has_permission = !self.pending_permissions.is_empty();
         status_bar::render_status_bar(f, chunks[1], has_permission, &self.mode);
@@ -217,6 +230,7 @@ impl App {
         match self.mode {
             AppMode::Normal => self.handle_normal_key(key),
             AppMode::NewSession => self.handle_new_session_key(key),
+            AppMode::Docked { .. } => self.handle_docked_key(key),
         }
     }
 
@@ -232,7 +246,7 @@ impl App {
                 self.move_selection(-1);
             }
             KeyCode::Enter => {
-                self.zoom_in();
+                self.dock_session()?;
             }
             KeyCode::Char('s') => {
                 self.start_selected()?;
@@ -396,18 +410,99 @@ impl App {
         let _ = child.wait();
     }
 
-    fn zoom_in(&self) {
+    fn dock_session(&mut self) -> anyhow::Result<()> {
         let Some(id) = self.selected_session_id else {
-            return;
+            return Ok(());
         };
         let Some(session) = self.session_manager.get(id) else {
-            return;
+            return Ok(());
         };
         let Some(ref win_name) = session.tmux_window_name else {
-            return;
+            return Ok(());
         };
-        let target = format!("{}:{}", TMUX_SESSION, win_name);
-        let _ = self.tmux.select_window(TMUX_SERVER, &target);
+        let win_name = win_name.clone();
+
+        let src = format!("{}:{}", TMUX_SESSION, win_name);
+        let dst = format!("{}:{}", TMUX_SESSION, crate::tmux::TUI_WINDOW);
+
+        self.tmux.join_pane(TMUX_SERVER, &src, &dst, 65)?;
+
+        // Focus the docked session pane (pane index 1)
+        let pane_target = format!("{}:{}.1", TMUX_SESSION, crate::tmux::TUI_WINDOW);
+        let _ = self.tmux.select_pane(TMUX_SERVER, &pane_target);
+
+        // Bind prefix+Escape to switch back to TUI pane and send Escape (triggers undock)
+        let tui_pane = format!("{}:{}.0", TMUX_SESSION, crate::tmux::TUI_WINDOW);
+        let bind_cmd = format!(
+            "tmux -L {} select-pane -t {} \\; send-keys Escape",
+            TMUX_SERVER, tui_pane
+        );
+        let _ = self.tmux.bind_key(TMUX_SERVER, "Escape", &bind_cmd);
+
+        if let Some(session) = self.session_manager.get_mut(id) {
+            session.docked = true;
+        }
+
+        self.mode = AppMode::Docked {
+            session_id: id,
+            window_name: win_name,
+        };
+        Ok(())
+    }
+
+    fn undock_session(&mut self) -> anyhow::Result<()> {
+        let AppMode::Docked {
+            session_id,
+            ref window_name,
+        } = self.mode
+        else {
+            return Ok(());
+        };
+        let window_name = window_name.clone();
+
+        let src = format!("{}:{}.1", TMUX_SESSION, crate::tmux::TUI_WINDOW);
+        self.tmux
+            .break_pane(TMUX_SERVER, &src, &window_name)?;
+
+        // Focus back to TUI pane
+        let pane_target = format!("{}:{}.0", TMUX_SESSION, crate::tmux::TUI_WINDOW);
+        let _ = self.tmux.select_pane(TMUX_SERVER, &pane_target);
+
+        // Remove the undock key binding
+        let _ = self.tmux.unbind_key(TMUX_SERVER, "Escape");
+
+        if let Some(session) = self.session_manager.get_mut(session_id) {
+            session.docked = false;
+            session.tmux_window_name = Some(window_name);
+        }
+
+        self.mode = AppMode::Normal;
+        Ok(())
+    }
+
+    fn handle_docked_key(&mut self, key: KeyCode) -> anyhow::Result<()> {
+        match key {
+            KeyCode::Esc => {
+                self.undock_session()?;
+            }
+            KeyCode::Char('q') => {
+                self.undock_session()?;
+                self.should_quit = true;
+            }
+            KeyCode::Char('j') | KeyCode::Down => {
+                self.move_selection(1);
+            }
+            KeyCode::Char('k') | KeyCode::Up => {
+                self.move_selection(-1);
+            }
+            KeyCode::Enter => {
+                // Undock current, then dock the newly selected session
+                self.undock_session()?;
+                self.dock_session()?;
+            }
+            _ => {}
+        }
+        Ok(())
     }
 
     fn start_selected(&mut self) -> anyhow::Result<()> {
