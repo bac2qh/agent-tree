@@ -248,20 +248,11 @@ impl App {
             KeyCode::Enter => {
                 self.dock_session()?;
             }
-            KeyCode::Char('s') => {
-                self.start_selected()?;
-            }
             KeyCode::Char('a') => {
                 self.respond_permission(PermissionResponse::Allow);
             }
             KeyCode::Char('d') => {
                 self.respond_permission(PermissionResponse::Deny);
-            }
-            KeyCode::Char('y') => {
-                self.yank_to_clipboard();
-            }
-            KeyCode::Char('S') => {
-                self.start_all()?;
             }
             KeyCode::Char('D') => {
                 self.delete_selected()?;
@@ -385,31 +376,6 @@ impl App {
         self.update_selected_session();
     }
 
-    fn yank_to_clipboard(&self) {
-        let Some(id) = self.selected_session_id else {
-            return;
-        };
-        let Some(session) = self.session_manager.get(id) else {
-            return;
-        };
-        if session.captured_content.is_empty() {
-            return;
-        }
-        let content = detail_panel::cleaned_content(session);
-        let mut child = match std::process::Command::new("pbcopy")
-            .stdin(std::process::Stdio::piped())
-            .spawn()
-        {
-            Ok(c) => c,
-            Err(_) => return,
-        };
-        if let Some(mut stdin) = child.stdin.take() {
-            use std::io::Write;
-            let _ = stdin.write_all(content.as_bytes());
-        }
-        let _ = child.wait();
-    }
-
     fn dock_session(&mut self) -> anyhow::Result<()> {
         let Some(id) = self.selected_session_id else {
             return Ok(());
@@ -502,29 +468,6 @@ impl App {
             }
             _ => {}
         }
-        Ok(())
-    }
-
-    fn start_selected(&mut self) -> anyhow::Result<()> {
-        if let Some(id) = self.selected_session_id {
-            self.session_manager.start_session(id)?;
-            self.rebuild_tree();
-        }
-        Ok(())
-    }
-
-    fn start_all(&mut self) -> anyhow::Result<()> {
-        let pending_ids: Vec<Uuid> = self
-            .session_manager
-            .sessions
-            .iter()
-            .filter(|s| s.status == SessionStatus::Pending)
-            .map(|s| s.id)
-            .collect();
-        for id in pending_ids {
-            self.session_manager.start_session(id)?;
-        }
-        self.rebuild_tree();
         Ok(())
     }
 
