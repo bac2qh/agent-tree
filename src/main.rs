@@ -75,9 +75,13 @@ fn run_outer(cli: &Cli, tmux: Arc<dyn TmuxOps>) -> Result<()> {
         .output()?;
 
     // Absolutize config path so the inner process can find it
-    let config_path = std::fs::canonicalize(&cli.config)?
-        .to_string_lossy()
-        .to_string();
+    let config_path = if cli.config.exists() {
+        std::fs::canonicalize(&cli.config)?
+            .to_string_lossy()
+            .to_string()
+    } else {
+        cli.config.to_string_lossy().to_string()
+    };
     let exe = std::env::current_exe()?.to_string_lossy().to_string();
 
     // Send keys to run ourselves in --inner mode inside the tmux window

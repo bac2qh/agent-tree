@@ -49,6 +49,12 @@ fn default_group() -> String {
 
 impl Config {
     pub fn load(path: &PathBuf) -> Result<Self> {
+        if !path.exists() {
+            return Ok(Config {
+                hook_port: default_hook_port(),
+                sessions: vec![],
+            });
+        }
         let content = std::fs::read_to_string(path)
             .with_context(|| format!("Failed to read config: {}", path.display()))?;
         let config: Config =
