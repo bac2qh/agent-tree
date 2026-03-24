@@ -35,6 +35,7 @@ pub trait TmuxOps: Send + Sync {
     fn select_pane(&self, server: &str, target: &str) -> Result<()>;
     fn bind_key(&self, server: &str, key: &str, command: &str) -> Result<()>;
     fn unbind_key(&self, server: &str, key: &str) -> Result<()>;
+    fn kill_server(&self, server: &str) -> Result<()>;
 }
 
 pub struct RealTmuxOps;
@@ -135,6 +136,7 @@ impl TmuxOps for RealTmuxOps {
                 "-t",
                 target,
                 "-p",
+                "-e",
                 "-S",
                 &format!("-{}", lines),
             ])
@@ -245,6 +247,13 @@ impl TmuxOps for RealTmuxOps {
         }
         Ok(())
     }
+
+    fn kill_server(&self, server: &str) -> Result<()> {
+        std::process::Command::new("tmux")
+            .args(["-L", server, "kill-server"])
+            .output()?;
+        Ok(())
+    }
 }
 
 #[allow(dead_code)]
@@ -352,6 +361,10 @@ impl TmuxOps for MockTmuxOps {
     }
 
     fn unbind_key(&self, _server: &str, _key: &str) -> Result<()> {
+        Ok(())
+    }
+
+    fn kill_server(&self, _server: &str) -> Result<()> {
         Ok(())
     }
 }

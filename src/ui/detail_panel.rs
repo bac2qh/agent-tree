@@ -9,12 +9,6 @@ use ratatui::{
 use crate::colors::CatppuccinFrappe;
 use crate::session::types::{Session, SessionStatus};
 
-/// Get cleaned (ANSI-stripped, trailing-blanks-trimmed) content for a session.
-pub fn cleaned_content(session: &Session) -> String {
-    let cleaned = strip_ansi(&session.captured_content);
-    trim_trailing_blanks(&cleaned)
-}
-
 pub fn render_detail_panel(f: &mut Frame, area: Rect, session: Option<&Session>) {
     let block = Block::default()
         .borders(Borders::ALL)
@@ -107,19 +101,13 @@ fn render_captured_content(f: &mut Frame, area: Rect, session: &Session) {
         return;
     }
 
-    // Strip ANSI escape codes and trailing blank lines
-    let cleaned = strip_ansi(&session.captured_content);
-    let trimmed = trim_trailing_blanks(&cleaned);
+    let trimmed = trim_trailing_blanks(&session.captured_content);
 
-    let lines: Vec<Line> = trimmed
-        .lines()
-        .map(|line| {
-            Line::from(Span::styled(
-                line.to_string(),
-                Style::default().fg(CatppuccinFrappe::TEXT),
-            ))
-        })
-        .collect();
+    // Parse ANSI escape codes into styled ratatui Text, preserving colors
+    let text = ansi_to_tui::IntoText::into_text(&trimmed)
+        .unwrap_or_else(|_| ratatui::text::Text::raw(&trimmed));
+
+    let lines: Vec<Line> = text.lines;
 
     // Auto-scroll: show last N lines that fit
     let visible = area.height as usize;
@@ -155,49 +143,3 @@ fn trim_trailing_blanks(s: &str) -> String {
     }
 }
 
-/// Strip ANSI escape codes (CSI, OSC, and other common sequences).
-fn strip_ansi(s: &str) -> String {
-    let mut result = String::with_capacity(s.len());
-    let mut chars = s.chars().peekable();
-    while let Some(c) = chars.next() {
-        if c == '\x1b' {
-            match chars.peek() {
-                Some(&'[') => {
-                    // CSI sequence: ESC [ ... (letter)
-                    chars.next();
-                    while let Some(&next) = chars.peek() {
-                        chars.next();
-                        if next.is_ascii_alphabetic() {
-                            break;
-                        }
-                    }
-                }
-                Some(&']') => {
-                    // OSC sequence: ESC ] ... (ST or BEL)
-                    chars.next();
-                    while let Some(next) = chars.next() {
-                        if next == '\x07' {
-                            break;
-                        }
-                        if next == '\x1b' && chars.peek() == Some(&'\\') {
-                            chars.next();
-                            break;
-                        }
-                    }
-                }
-                Some(&'(' | &')') => {
-                    // Character set designation: ESC ( X or ESC ) X
-                    chars.next();
-                    chars.next();
-                }
-                _ => {
-                    // Unknown ESC sequence, skip one char
-                    chars.next();
-                }
-            }
-        } else {
-            result.push(c);
-        }
-    }
-    result
-}

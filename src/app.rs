@@ -24,6 +24,7 @@ pub enum AppMode {
     Normal,
     NewSession,
     Docked { session_id: Uuid, window_name: String },
+    ConfirmQuit,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -139,6 +140,10 @@ impl App {
         if self.mode == AppMode::NewSession {
             self.draw_new_session_dialog(f, f.area());
         }
+
+        if self.mode == AppMode::ConfirmQuit {
+            self.draw_confirm_quit_dialog(f, f.area());
+        }
     }
 
     fn draw_new_session_dialog(&self, f: &mut Frame, area: Rect) {
@@ -226,18 +231,63 @@ impl App {
         f.render_widget(Paragraph::new(help), field_chunks[3]);
     }
 
+    fn draw_confirm_quit_dialog(&self, f: &mut Frame, area: Rect) {
+        let dialog_width = 34u16.min(area.width.saturating_sub(4));
+        let dialog_height = 5u16;
+        let x = (area.width.saturating_sub(dialog_width)) / 2;
+        let y = (area.height.saturating_sub(dialog_height)) / 2;
+        let dialog_area = Rect::new(x, y, dialog_width, dialog_height);
+
+        f.render_widget(Clear, dialog_area);
+
+        let block = Block::default()
+            .borders(Borders::ALL)
+            .border_style(Style::default().fg(CatppuccinFrappe::RED))
+            .title(Span::styled(
+                " Quit ",
+                Style::default()
+                    .fg(CatppuccinFrappe::RED)
+                    .add_modifier(Modifier::BOLD),
+            ));
+
+        let inner = block.inner(dialog_area);
+        f.render_widget(block, dialog_area);
+
+        let lines = vec![
+            Line::from(Span::styled(
+                "Kill tmux server & quit?",
+                Style::default().fg(CatppuccinFrappe::TEXT),
+            )),
+            Line::from(vec![
+                Span::styled("[y]", Style::default().fg(CatppuccinFrappe::GREEN)),
+                Span::styled("es  ", Style::default().fg(CatppuccinFrappe::SUBTEXT0)),
+                Span::styled("[n]", Style::default().fg(CatppuccinFrappe::RED)),
+                Span::styled("o", Style::default().fg(CatppuccinFrappe::SUBTEXT0)),
+            ]),
+        ];
+
+        let layout = Layout::default()
+            .direction(Direction::Vertical)
+            .constraints([Constraint::Length(1), Constraint::Length(1)])
+            .split(inner);
+
+        f.render_widget(Paragraph::new(vec![lines[0].clone()]), layout[0]);
+        f.render_widget(Paragraph::new(vec![lines[1].clone()]), layout[1]);
+    }
+
     pub fn handle_key(&mut self, key: KeyCode) -> anyhow::Result<()> {
         match self.mode {
             AppMode::Normal => self.handle_normal_key(key),
             AppMode::NewSession => self.handle_new_session_key(key),
             AppMode::Docked { .. } => self.handle_docked_key(key),
+            AppMode::ConfirmQuit => self.handle_confirm_quit_key(key),
         }
     }
 
     fn handle_normal_key(&mut self, key: KeyCode) -> anyhow::Result<()> {
         match key {
             KeyCode::Char('q') => {
-                self.should_quit = true;
+                self.mode = AppMode::ConfirmQuit;
             }
             KeyCode::Char('j') | KeyCode::Down => {
                 self.move_selection(1);
@@ -453,7 +503,7 @@ impl App {
             }
             KeyCode::Char('q') => {
                 self.undock_session()?;
-                self.should_quit = true;
+                self.mode = AppMode::ConfirmQuit;
             }
             KeyCode::Char('j') | KeyCode::Down => {
                 self.move_selection(1);
@@ -465,6 +515,20 @@ impl App {
                 // Undock current, then dock the newly selected session
                 self.undock_session()?;
                 self.dock_session()?;
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    fn handle_confirm_quit_key(&mut self, key: KeyCode) -> anyhow::Result<()> {
+        match key {
+            KeyCode::Char('y') | KeyCode::Enter => {
+                let _ = self.tmux.kill_server(TMUX_SERVER);
+                self.should_quit = true;
+            }
+            KeyCode::Char('n') | KeyCode::Esc => {
+                self.mode = AppMode::Normal;
             }
             _ => {}
         }

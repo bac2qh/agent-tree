@@ -14,3 +14,4 @@ uuid = { version = "1", features = ["v4"] }
 anyhow = "1.0"
 clap = { version = "4", features = ["derive"] }
 axum = "0.8"
+ansi-to-tui = "7"

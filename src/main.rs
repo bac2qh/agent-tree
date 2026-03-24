@@ -66,6 +66,14 @@ fn run_outer(cli: &Cli, tmux: Arc<dyn TmuxOps>) -> Result<()> {
     // Create fresh tmux session with the TUI window
     tmux.create_session(TMUX_SERVER, TMUX_SESSION, TUI_WINDOW, &cwd)?;
 
+    // Enable truecolor support in the tmux server
+    std::process::Command::new("tmux")
+        .args(["-L", TMUX_SERVER, "set-option", "-g", "default-terminal", "tmux-256color"])
+        .output()?;
+    std::process::Command::new("tmux")
+        .args(["-L", TMUX_SERVER, "set-option", "-ga", "terminal-overrides", ",*:Tc"])
+        .output()?;
+
     // Absolutize config path so the inner process can find it
     let config_path = std::fs::canonicalize(&cli.config)?
         .to_string_lossy()
@@ -73,7 +81,11 @@ fn run_outer(cli: &Cli, tmux: Arc<dyn TmuxOps>) -> Result<()> {
     let exe = std::env::current_exe()?.to_string_lossy().to_string();
 
     // Send keys to run ourselves in --inner mode inside the tmux window
-    let inner_cmd = format!("{} -c '{}' --inner", exe, config_path);
+    // Set TERM and COLORTERM so the TUI gets truecolor support inside tmux
+    let inner_cmd = format!(
+        "TERM=tmux-256color COLORTERM=truecolor {} -c '{}' --inner",
+        exe, config_path
+    );
     tmux.send_keys(TMUX_SERVER, &format!("{}:{}", TMUX_SESSION, TUI_WINDOW), &inner_cmd)?;
 
     // Attach to the tmux session
