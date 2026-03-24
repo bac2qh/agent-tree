@@ -665,7 +665,7 @@ impl App {
 
         // Build the popup command: fd or find piped to fzf, result written to tmp file
         let popup_cmd = format!(
-            "fd -t d --max-depth 3 . $HOME 2>/dev/null | fzf --prompt='Project Dir> ' > {} ; tmux -L {} wait-for -S {}",
+            "find $HOME -maxdepth 5 -type d 2>/dev/null | fzf --prompt='Project Dir> ' > {} ; tmux -L {} wait-for -S {}",
             tmp_file, TMUX_SERVER, channel
         );
 

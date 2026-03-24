@@ -16,6 +16,7 @@ dependencies = [
  "serde_json",
  "tokio",
  "toml",
+ "unicode-segmentation",
  "uuid",
 ]
 
