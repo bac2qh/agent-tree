@@ -6,6 +6,7 @@ use ratatui::{
     widgets::{Block, Borders, Clear, ListState, Paragraph},
     Frame,
 };
+use std::path::Path;
 use std::sync::Arc;
 use tokio::sync::mpsc;
 use uuid::Uuid;
@@ -46,7 +47,9 @@ pub struct App {
     pub input_name: String,
     pub input_project_dir: String,
     pub input_group: String,
+    pub fzf_open: bool,
     tmux: Arc<dyn TmuxOps>,
+    event_tx: mpsc::UnboundedSender<AppEvent>,
 }
 
 #[allow(dead_code)]
@@ -59,7 +62,7 @@ pub struct PendingPermissionEntry {
 
 impl App {
     pub fn new(config: &Config, tx: mpsc::UnboundedSender<AppEvent>, tmux: Arc<dyn TmuxOps>) -> Self {
-        let session_manager = SessionManager::new(config, tx, tmux.clone());
+        let session_manager = SessionManager::new(config, tx.clone(), tmux.clone());
         let rendered_lines = render::build_flat_lines(&session_manager);
         let mut list_state = ListState::default();
         if !rendered_lines.is_empty() {
@@ -73,11 +76,13 @@ impl App {
             selected_session_id: None,
             pending_permissions: Vec::new(),
             mode: AppMode::Normal,
-            new_session_field: NewSessionField::Name,
+            new_session_field: NewSessionField::ProjectDir,
             input_name: String::new(),
             input_project_dir: String::new(),
             input_group: String::new(),
+            fzf_open: false,
             tmux,
+            event_tx: tx,
         }
     }
 
@@ -178,34 +183,42 @@ impl App {
             ])
             .split(inner);
 
+        // Field 1: Project Dir (with fzf indicator)
+        let dir_style = if self.new_session_field == NewSessionField::ProjectDir {
+            Style::default().fg(CatppuccinFrappe::YELLOW)
+        } else {
+            Style::default().fg(CatppuccinFrappe::SUBTEXT0)
+        };
+        let dir_label = if self.fzf_open {
+            "Project Dir: [fzf picking...]"
+        } else {
+            "Project Dir:"
+        };
+        let dir_lines = vec![
+            Line::from(Span::styled(dir_label, dir_style)),
+            Line::from(Span::styled(
+                format!("{}_", &self.input_project_dir),
+                Style::default().fg(CatppuccinFrappe::TEXT),
+            )),
+        ];
+        f.render_widget(Paragraph::new(dir_lines), field_chunks[0]);
+
+        // Field 2: Name (optional, auto-derived)
         let name_style = if self.new_session_field == NewSessionField::Name {
             Style::default().fg(CatppuccinFrappe::YELLOW)
         } else {
             Style::default().fg(CatppuccinFrappe::SUBTEXT0)
         };
         let name_lines = vec![
-            Line::from(Span::styled("Name:", name_style)),
+            Line::from(Span::styled("Name (auto):", name_style)),
             Line::from(Span::styled(
                 format!("{}_", &self.input_name),
                 Style::default().fg(CatppuccinFrappe::TEXT),
             )),
         ];
-        f.render_widget(Paragraph::new(name_lines), field_chunks[0]);
+        f.render_widget(Paragraph::new(name_lines), field_chunks[1]);
 
-        let dir_style = if self.new_session_field == NewSessionField::ProjectDir {
-            Style::default().fg(CatppuccinFrappe::YELLOW)
-        } else {
-            Style::default().fg(CatppuccinFrappe::SUBTEXT0)
-        };
-        let dir_lines = vec![
-            Line::from(Span::styled("Project Dir:", dir_style)),
-            Line::from(Span::styled(
-                format!("{}_", &self.input_project_dir),
-                Style::default().fg(CatppuccinFrappe::TEXT),
-            )),
-        ];
-        f.render_widget(Paragraph::new(dir_lines), field_chunks[1]);
-
+        // Field 3: Group (optional)
         let group_style = if self.new_session_field == NewSessionField::Group {
             Style::default().fg(CatppuccinFrappe::YELLOW)
         } else {
@@ -222,9 +235,9 @@ impl App {
 
         let help = Line::from(vec![
             Span::styled("Tab", Style::default().fg(CatppuccinFrappe::YELLOW)),
-            Span::styled(" next field  ", Style::default().fg(CatppuccinFrappe::SUBTEXT0)),
+            Span::styled(" next  ", Style::default().fg(CatppuccinFrappe::SUBTEXT0)),
             Span::styled("Enter", Style::default().fg(CatppuccinFrappe::GREEN)),
-            Span::styled(" create & start  ", Style::default().fg(CatppuccinFrappe::SUBTEXT0)),
+            Span::styled(" create  ", Style::default().fg(CatppuccinFrappe::SUBTEXT0)),
             Span::styled("Esc", Style::default().fg(CatppuccinFrappe::RED)),
             Span::styled(" cancel", Style::default().fg(CatppuccinFrappe::SUBTEXT0)),
         ]);
@@ -309,10 +322,11 @@ impl App {
             }
             KeyCode::Char('n') => {
                 self.mode = AppMode::NewSession;
-                self.new_session_field = NewSessionField::Name;
+                self.new_session_field = NewSessionField::ProjectDir;
                 self.input_name.clear();
                 self.input_project_dir.clear();
                 self.input_group.clear();
+                self.launch_fzf_popup();
             }
             _ => {}
         }
@@ -322,16 +336,17 @@ impl App {
     fn handle_new_session_key(&mut self, key: KeyCode) -> anyhow::Result<()> {
         match key {
             KeyCode::Esc => {
+                self.fzf_open = false;
                 self.mode = AppMode::Normal;
             }
             KeyCode::Tab | KeyCode::BackTab => {
                 self.new_session_field = match (&self.new_session_field, key) {
-                    (NewSessionField::Name, KeyCode::Tab) => NewSessionField::ProjectDir,
-                    (NewSessionField::ProjectDir, KeyCode::Tab) => NewSessionField::Group,
-                    (NewSessionField::Group, KeyCode::Tab) => NewSessionField::Name,
-                    (NewSessionField::Name, KeyCode::BackTab) => NewSessionField::Group,
-                    (NewSessionField::ProjectDir, KeyCode::BackTab) => NewSessionField::Name,
-                    (NewSessionField::Group, KeyCode::BackTab) => NewSessionField::ProjectDir,
+                    (NewSessionField::ProjectDir, KeyCode::Tab) => NewSessionField::Name,
+                    (NewSessionField::Name, KeyCode::Tab) => NewSessionField::Group,
+                    (NewSessionField::Group, KeyCode::Tab) => NewSessionField::ProjectDir,
+                    (NewSessionField::ProjectDir, KeyCode::BackTab) => NewSessionField::Group,
+                    (NewSessionField::Name, KeyCode::BackTab) => NewSessionField::ProjectDir,
+                    (NewSessionField::Group, KeyCode::BackTab) => NewSessionField::Name,
                     _ => self.new_session_field.clone(),
                 };
             }
@@ -360,13 +375,12 @@ impl App {
     }
 
     fn submit_new_session(&mut self) -> anyhow::Result<()> {
-        let name = self.input_name.trim().to_string();
         let project_dir = self.input_project_dir.trim().to_string();
-        let group = self.input_group.trim().to_string();
-
-        if name.is_empty() || project_dir.is_empty() {
+        if project_dir.is_empty() {
             return Ok(());
         }
+        let name = self.input_name.trim().to_string();
+        let group = self.input_group.trim().to_string();
 
         let project_dir = if project_dir.starts_with('~') {
             if let Ok(home) = std::env::var("HOME") {
@@ -378,8 +392,14 @@ impl App {
             project_dir
         };
 
+        let name = if name.is_empty() {
+            derive_session_name(&project_dir)
+        } else {
+            name
+        };
+
         let group = if group.is_empty() {
-            std::path::Path::new(&project_dir)
+            Path::new(&project_dir)
                 .file_name()
                 .map(|f| f.to_string_lossy().to_string())
                 .unwrap_or_else(|| "default".to_string())
@@ -610,7 +630,89 @@ impl App {
                 });
                 self.rebuild_tree();
             }
+            AppEvent::FzfResult { selected_dir } => {
+                self.fzf_open = false;
+                if self.mode == AppMode::NewSession {
+                    if let Some(dir) = selected_dir {
+                        self.input_project_dir = dir.clone();
+                        self.input_name = derive_session_name(&dir);
+                        if self.input_group.is_empty() {
+                            self.input_group = Path::new(&dir)
+                                .file_name()
+                                .map(|f| f.to_string_lossy().to_string())
+                                .unwrap_or_default();
+                        }
+                        self.new_session_field = NewSessionField::Name;
+                    }
+                }
+            }
             AppEvent::Key(_) | AppEvent::Tick => {}
         }
+    }
+
+    fn launch_fzf_popup(&mut self) {
+        if self.fzf_open {
+            return;
+        }
+        self.fzf_open = true;
+
+        let tmp_file = format!("/tmp/agent-tree-fzf-{}", std::process::id());
+        let channel = format!("fzf-done-{}", std::process::id());
+        let tmux = self.tmux.clone();
+        let event_tx = self.event_tx.clone();
+        let tmp_file_clone = tmp_file.clone();
+        let channel_clone = channel.clone();
+
+        // Build the popup command: fd or find piped to fzf, result written to tmp file
+        let popup_cmd = format!(
+            "fd -t d --max-depth 3 . $HOME 2>/dev/null | fzf --prompt='Project Dir> ' > {} ; tmux -L {} wait-for -S {}",
+            tmp_file, TMUX_SERVER, channel
+        );
+
+        // display_popup returns immediately (popup runs inside tmux)
+        let _ = tmux.display_popup(TMUX_SERVER, "80%", "60%", &popup_cmd);
+
+        // Spawn a task that waits for fzf to finish
+        tokio::spawn(async move {
+            // Block until the tmux wait-for signal fires
+            let _ = tokio::task::spawn_blocking(move || {
+                let _ = std::process::Command::new("tmux")
+                    .args(["-L", TMUX_SERVER, "wait-for", &channel_clone])
+                    .output();
+            })
+            .await;
+
+            // Read the selected directory
+            let selected = std::fs::read_to_string(&tmp_file_clone)
+                .ok()
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty());
+
+            // Clean up
+            let _ = std::fs::remove_file(&tmp_file_clone);
+
+            let _ = event_tx.send(AppEvent::FzfResult {
+                selected_dir: selected,
+            });
+        });
+    }
+}
+
+fn derive_session_name(project_dir: &str) -> String {
+    let folder = Path::new(project_dir)
+        .file_name()
+        .map(|f| f.to_string_lossy().to_string())
+        .unwrap_or_else(|| "unnamed".to_string());
+
+    let branch = std::process::Command::new("git")
+        .args(["-C", project_dir, "rev-parse", "--abbrev-ref", "HEAD"])
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string());
+
+    match branch {
+        Some(b) if !b.is_empty() => format!("{}/{}", folder, b),
+        _ => folder,
     }
 }

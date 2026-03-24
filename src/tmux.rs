@@ -36,6 +36,7 @@ pub trait TmuxOps: Send + Sync {
     fn bind_key(&self, server: &str, key: &str, command: &str) -> Result<()>;
     fn unbind_key(&self, server: &str, key: &str) -> Result<()>;
     fn kill_server(&self, server: &str) -> Result<()>;
+    fn display_popup(&self, server: &str, width: &str, height: &str, command: &str) -> Result<()>;
 }
 
 pub struct RealTmuxOps;
@@ -254,6 +255,13 @@ impl TmuxOps for RealTmuxOps {
             .output()?;
         Ok(())
     }
+
+    fn display_popup(&self, server: &str, width: &str, height: &str, command: &str) -> Result<()> {
+        std::process::Command::new("tmux")
+            .args(["-L", server, "display-popup", "-w", width, "-h", height, "-E", command])
+            .output()?;
+        Ok(())
+    }
 }
 
 #[allow(dead_code)]
@@ -365,6 +373,10 @@ impl TmuxOps for MockTmuxOps {
     }
 
     fn kill_server(&self, _server: &str) -> Result<()> {
+        Ok(())
+    }
+
+    fn display_popup(&self, _server: &str, _width: &str, _height: &str, _command: &str) -> Result<()> {
         Ok(())
     }
 }

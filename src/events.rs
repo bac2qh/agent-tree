@@ -22,6 +22,9 @@ pub enum AppEvent {
         tool_input: String,
         response_tx: tokio::sync::oneshot::Sender<PermissionResponse>,
     },
+    FzfResult {
+        selected_dir: Option<String>,
+    },
 }
 
 #[derive(Debug, Clone, Copy)]
