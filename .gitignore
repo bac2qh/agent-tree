@@ -1,2 +1,5 @@
 target/
 *.db
+.DS_Store
+*.swp
+*.swo
