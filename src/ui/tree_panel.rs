@@ -42,11 +42,11 @@ pub fn render_tree_panel(
                 spans.push(Span::styled(&line.label, Style::default().fg(name_color)));
 
                 if let Some(ref icon) = line.status_icon {
-                    let icon_color = status_color(icon);
+                    let color = line.status_color.unwrap_or(CatppuccinFrappe::TEXT);
                     spans.push(Span::raw(" "));
                     spans.push(Span::styled(
                         icon,
-                        Style::default().fg(icon_color).add_modifier(Modifier::BOLD),
+                        Style::default().fg(color).add_modifier(Modifier::BOLD),
                     ));
                 }
                 if let Some(ref label) = line.status_label {
@@ -95,17 +95,3 @@ pub fn render_tree_panel(
     f.render_stateful_widget(list, area, list_state);
 }
 
-fn status_color(icon: &str) -> ratatui::style::Color {
-    match icon {
-        "*" => CatppuccinFrappe::GREEN,
-        ">" => CatppuccinFrappe::SAPPHIRE,
-        "o" => CatppuccinFrappe::SUBTEXT0,
-        "~" => CatppuccinFrappe::YELLOW,
-        "-" => CatppuccinFrappe::PEACH,
-        "!" => CatppuccinFrappe::RED,
-        "+" => CatppuccinFrappe::MAUVE,
-        "v" => CatppuccinFrappe::TEAL,
-        "x" => CatppuccinFrappe::RED,
-        _ => CatppuccinFrappe::TEXT,
-    }
-}

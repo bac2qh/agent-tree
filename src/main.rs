@@ -2,11 +2,13 @@ mod app;
 mod colors;
 mod config;
 mod events;
+mod git;
 mod hook_server;
 mod session;
 mod tmux;
 mod tree;
 mod ui;
+
 
 use anyhow::Result;
 use clap::Parser;
@@ -90,7 +92,7 @@ fn run_outer(cli: &Cli, tmux: Arc<dyn TmuxOps>) -> Result<()> {
         "TERM=tmux-256color COLORTERM=truecolor {} -c '{}' --inner",
         exe, config_path
     );
-    tmux.send_keys(TMUX_SERVER, &format!("{}:{}", TMUX_SESSION, TUI_WINDOW), &inner_cmd)?;
+    tmux.send_keys(TMUX_SERVER, &tmux::session_target(TUI_WINDOW), &inner_cmd)?;
 
     // Attach to the tmux session
     tmux.attach(TMUX_SERVER, TMUX_SESSION)?;
