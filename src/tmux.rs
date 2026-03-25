@@ -38,6 +38,7 @@ pub trait TmuxOps: Send + Sync {
     fn bind_key_root(&self, server: &str, key: &str, args: &[&str]) -> Result<()>;
     fn unbind_key_root(&self, server: &str, key: &str) -> Result<()>;
     fn kill_server(&self, server: &str) -> Result<()>;
+    fn swap_pane(&self, server: &str, src: &str, dst: &str) -> Result<()>;
     fn display_popup(&self, server: &str, width: &str, height: &str, command: &str) -> Result<()>;
 }
 
@@ -281,6 +282,17 @@ impl TmuxOps for RealTmuxOps {
         Ok(())
     }
 
+    fn swap_pane(&self, server: &str, src: &str, dst: &str) -> Result<()> {
+        let output = std::process::Command::new("tmux")
+            .args(["-L", server, "swap-pane", "-s", src, "-t", dst])
+            .output()?;
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            anyhow::bail!("Failed to swap pane: {}", stderr);
+        }
+        Ok(())
+    }
+
     fn display_popup(&self, server: &str, width: &str, height: &str, command: &str) -> Result<()> {
         std::process::Command::new("tmux")
             .args(["-L", server, "display-popup", "-w", width, "-h", height, "-E", command])
@@ -406,6 +418,10 @@ impl TmuxOps for MockTmuxOps {
     }
 
     fn kill_server(&self, _server: &str) -> Result<()> {
+        Ok(())
+    }
+
+    fn swap_pane(&self, _server: &str, _src: &str, _dst: &str) -> Result<()> {
         Ok(())
     }
 

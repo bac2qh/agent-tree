@@ -472,36 +472,74 @@ impl App {
             return Ok(());
         }
 
-        // Break old docked pane
-        if let Some(old_id) = self.docked_id {
-            if let Some(session) = self.session_manager.get_mut(old_id) {
-                if let Some(ref win_name) = session.tmux_window_name {
-                    let src = format!("{}:{}.1", TMUX_SESSION, crate::tmux::TUI_WINDOW);
-                    let _ = self.tmux.break_pane(TMUX_SERVER, &src, win_name);
-                }
-                session.docked = false;
-            }
-            self.docked_id = None;
-        }
-
-        // Join new session's pane
-        if let Some(id) = new_id {
-            let win_name = self
-                .session_manager
+        let old_docked = self.docked_id;
+        let new_win = new_id.and_then(|id| {
+            self.session_manager
                 .get(id)
-                .and_then(|s| s.tmux_window_name.clone());
-            if let Some(win_name) = win_name {
-                let src = format!("{}:{}", TMUX_SESSION, win_name);
+                .and_then(|s| s.tmux_window_name.clone())
+        });
+
+        match (old_docked, new_win.as_deref()) {
+            // Swap: already docked, navigating to a different session
+            (Some(old_id), Some(new_win_name)) => {
+                let docked_pane = format!("{}:{}.1", TMUX_SESSION, crate::tmux::TUI_WINDOW);
+                let new_pane = format!("{}:{}.0", TMUX_SESSION, new_win_name);
+                if self
+                    .tmux
+                    .swap_pane(TMUX_SERVER, &new_pane, &docked_pane)
+                    .is_ok()
+                {
+                    // After swap-pane, old session's pane now lives in new session's
+                    // former window. Swap tmux_window_name so future swaps target the
+                    // correct window.
+                    let old_win = self
+                        .session_manager
+                        .get(old_id)
+                        .and_then(|s| s.tmux_window_name.clone());
+                    if let Some(s) = self.session_manager.get_mut(old_id) {
+                        s.tmux_window_name = Some(new_win_name.to_string());
+                        s.docked = false;
+                    }
+                    self.docked_id = new_id;
+                    if let Some(id) = new_id {
+                        if let Some(s) = self.session_manager.get_mut(id) {
+                            s.tmux_window_name = old_win;
+                            s.docked = true;
+                        }
+                    }
+                    // Keep focus on TUI pane after swap
+                    let tui_pane = format!("{}:{}.0", TMUX_SESSION, crate::tmux::TUI_WINDOW);
+                    let _ = self.tmux.select_pane(TMUX_SERVER, &tui_pane);
+                }
+            }
+            // Undock: was docked, navigated to group header (no session)
+            (Some(old_id), None) => {
+                if let Some(session) = self.session_manager.get_mut(old_id) {
+                    if let Some(ref win_name) = session.tmux_window_name {
+                        let src = format!("{}:{}.1", TMUX_SESSION, crate::tmux::TUI_WINDOW);
+                        let _ = self.tmux.break_pane(TMUX_SERVER, &src, win_name);
+                    }
+                    session.docked = false;
+                }
+                self.docked_id = None;
+            }
+            // Initial dock: nothing docked yet
+            (None, Some(new_win_name)) => {
+                let src = format!("{}:{}", TMUX_SESSION, new_win_name);
                 let dst = format!("{}:{}", TMUX_SESSION, crate::tmux::TUI_WINDOW);
                 if self.tmux.join_pane(TMUX_SERVER, &src, &dst, 65).is_ok() {
                     let tui_pane = format!("{}:{}.0", TMUX_SESSION, crate::tmux::TUI_WINDOW);
                     let _ = self.tmux.select_pane(TMUX_SERVER, &tui_pane);
-                    self.docked_id = Some(id);
-                    if let Some(s) = self.session_manager.get_mut(id) {
-                        s.docked = true;
+                    self.docked_id = new_id;
+                    if let Some(id) = new_id {
+                        if let Some(s) = self.session_manager.get_mut(id) {
+                            s.docked = true;
+                        }
                     }
                 }
             }
+            // Nothing docked, nothing to dock
+            (None, None) => {}
         }
         Ok(())
     }
