@@ -120,7 +120,12 @@ impl SessionManager {
             .filter(|s| {
                 matches!(
                     s.status,
-                    SessionStatus::Running | SessionStatus::Idle | SessionStatus::Starting
+                    SessionStatus::Running
+                        | SessionStatus::Idle
+                        | SessionStatus::Starting
+                        | SessionStatus::ToolUse(_)
+                        | SessionStatus::SubagentRunning(_)
+                        | SessionStatus::PermissionNeeded
                 )
             })
             .filter_map(|s| {

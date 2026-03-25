@@ -48,8 +48,10 @@ pub fn render_detail_panel(f: &mut Frame, area: Rect, session: Option<&Session>)
 fn render_header(f: &mut Frame, area: Rect, session: &Session) {
     let status_color = match &session.status {
         SessionStatus::Running => CatppuccinFrappe::GREEN,
+        SessionStatus::ToolUse(_) => CatppuccinFrappe::SAPPHIRE,
         SessionStatus::Idle => CatppuccinFrappe::YELLOW,
         SessionStatus::PermissionNeeded => CatppuccinFrappe::RED,
+        SessionStatus::SubagentRunning(_) => CatppuccinFrappe::MAUVE,
         SessionStatus::Completed => CatppuccinFrappe::TEAL,
         SessionStatus::Error(_) => CatppuccinFrappe::RED,
         SessionStatus::Pending => CatppuccinFrappe::SUBTEXT0,

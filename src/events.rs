@@ -22,6 +22,11 @@ pub enum AppEvent {
         tool_input: String,
         response_tx: tokio::sync::oneshot::Sender<PermissionResponse>,
     },
+    HookEvent {
+        session_id: Uuid,
+        hook_event: String,
+        tool_name: String,
+    },
     FzfResult {
         selected_dir: Option<String>,
     },

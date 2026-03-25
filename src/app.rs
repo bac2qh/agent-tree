@@ -630,6 +630,37 @@ impl App {
                 });
                 self.rebuild_tree();
             }
+            AppEvent::HookEvent {
+                session_id,
+                hook_event,
+                tool_name,
+            } => {
+                if let Some(session) = self.session_manager.get_mut(session_id) {
+                    session.hook_driven = true;
+                    match hook_event.as_str() {
+                        "PreToolUse" => {
+                            session.current_tool = Some(tool_name.clone());
+                            session.status = SessionStatus::ToolUse(tool_name);
+                        }
+                        "PostToolUse" => {
+                            session.current_tool = None;
+                            session.status = SessionStatus::Running;
+                        }
+                        "Stop" => {
+                            session.current_tool = None;
+                            session.status = SessionStatus::Idle;
+                        }
+                        "SubagentStart" => {
+                            session.status = SessionStatus::SubagentRunning(tool_name);
+                        }
+                        "SubagentStop" => {
+                            session.status = SessionStatus::Running;
+                        }
+                        _ => {}
+                    }
+                }
+                self.rebuild_tree();
+            }
             AppEvent::FzfResult { selected_dir } => {
                 self.fzf_open = false;
                 if self.mode == AppMode::NewSession {

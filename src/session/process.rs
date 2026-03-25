@@ -33,7 +33,7 @@ fn resolve_project_dir(project_dir: &str) -> Result<String> {
 pub fn start_session_in_tmux(
     session_id: Uuid,
     config: &SessionConfig,
-    hook_port: u16,
+    _hook_port: u16,
     tmux: &dyn TmuxOps,
 ) -> Result<String> {
     let win_name = window_name(session_id, &config.name);
@@ -42,16 +42,8 @@ pub fn start_session_in_tmux(
     let shell_cmd = if let Some(ref custom_cmd) = config.command {
         custom_cmd.clone()
     } else {
-        // Build the hook env var — use double quotes for the outer export
-        // so we can embed single-quoted curl inside
-        let hook_url = format!("http://127.0.0.1:{}/hooks/permission", hook_port);
-        let hook_script = format!(
-            r#"curl -sf -X POST -H "Content-Type: application/json" -d "{{\\"session_id\\":\\"{session_id}\\",\\"tool_name\\":\\"$TOOL_NAME\\",\\"tool_input\\":\\"$TOOL_INPUT\\"}}" "{hook_url}""#,
-        );
-
         let mut claude_args = vec!["claude".to_string()];
         if !config.prompt.is_empty() {
-            // Use double quotes for the prompt to avoid single-quote nesting
             let escaped = config.prompt.replace('\\', "\\\\").replace('"', "\\\"");
             claude_args.push("-p".to_string());
             claude_args.push(format!("\"{}\"", escaped));
@@ -60,12 +52,7 @@ pub fn start_session_in_tmux(
             claude_args.push("--allowedTools".to_string());
             claude_args.push(config.allowed_tools.join(","));
         }
-
-        format!(
-            "export CLAUDE_CODE_HOOK_PRE_TOOL_USE=\"{}\" && {}",
-            hook_script.replace('"', "\\\""),
-            claude_args.join(" "),
-        )
+        claude_args.join(" ")
     };
 
     tmux.create_window(

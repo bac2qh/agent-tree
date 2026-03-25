@@ -98,10 +98,12 @@ pub fn render_tree_panel(
 fn status_color(icon: &str) -> ratatui::style::Color {
     match icon {
         "*" => CatppuccinFrappe::GREEN,
+        ">" => CatppuccinFrappe::SAPPHIRE,
         "o" => CatppuccinFrappe::SUBTEXT0,
         "~" => CatppuccinFrappe::YELLOW,
         "-" => CatppuccinFrappe::PEACH,
         "!" => CatppuccinFrappe::RED,
+        "+" => CatppuccinFrappe::MAUVE,
         "v" => CatppuccinFrappe::TEAL,
         "x" => CatppuccinFrappe::RED,
         _ => CatppuccinFrappe::TEXT,
