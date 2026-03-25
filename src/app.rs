@@ -24,7 +24,6 @@ use crate::ui::{detail_panel, status_bar, tree_panel};
 pub enum AppMode {
     Normal,
     NewSession,
-    Docked { session_id: Uuid, window_name: String },
     ConfirmQuit,
 }
 
@@ -43,6 +42,7 @@ pub struct App {
     pub selected_session_id: Option<Uuid>,
     pub pending_permissions: Vec<PendingPermissionEntry>,
     pub mode: AppMode,
+    pub docked_id: Option<Uuid>,
     pub new_session_field: NewSessionField,
     pub input_name: String,
     pub input_project_dir: String,
@@ -76,6 +76,7 @@ impl App {
             selected_session_id: None,
             pending_permissions: Vec::new(),
             mode: AppMode::Normal,
+            docked_id: None,
             new_session_field: NewSessionField::ProjectDir,
             input_name: String::new(),
             input_project_dir: String::new(),
@@ -110,10 +111,8 @@ impl App {
             .constraints([Constraint::Min(3), Constraint::Length(1)])
             .split(f.area());
 
-        let is_docked = matches!(self.mode, AppMode::Docked { .. });
-
-        if is_docked {
-            // Docked mode: tree panel takes full width, tmux provides the detail pane
+        if self.docked_id.is_some() {
+            // Session is docked as tmux pane 1 — tree only
             tree_panel::render_tree_panel(
                 f,
                 chunks[0],
@@ -292,24 +291,26 @@ impl App {
         match self.mode {
             AppMode::Normal => self.handle_normal_key(key),
             AppMode::NewSession => self.handle_new_session_key(key),
-            AppMode::Docked { .. } => self.handle_docked_key(key),
             AppMode::ConfirmQuit => self.handle_confirm_quit_key(key),
         }
     }
 
     fn handle_normal_key(&mut self, key: KeyCode) -> anyhow::Result<()> {
         match key {
-            KeyCode::Char('q') => {
-                self.mode = AppMode::ConfirmQuit;
-            }
-            KeyCode::Char('j') | KeyCode::Down => {
-                self.move_selection(1);
-            }
-            KeyCode::Char('k') | KeyCode::Up => {
+            KeyCode::Up => {
                 self.move_selection(-1);
+                self.sync_docked_session()?;
             }
-            KeyCode::Enter => {
-                self.dock_session()?;
+            KeyCode::Down => {
+                self.move_selection(1);
+                self.sync_docked_session()?;
+            }
+            KeyCode::Tab => {
+                // Focus session pane (Tab passed through by tmux when TUI is focused)
+                if self.docked_id.is_some() {
+                    let pane = format!("{}:{}.1", TMUX_SESSION, crate::tmux::TUI_WINDOW);
+                    let _ = self.tmux.select_pane(TMUX_SERVER, &pane);
+                }
             }
             KeyCode::Char('a') => {
                 self.respond_permission(PermissionResponse::Allow);
@@ -327,6 +328,9 @@ impl App {
                 self.input_project_dir.clear();
                 self.input_group.clear();
                 self.launch_fzf_popup();
+            }
+            KeyCode::Char('q') => {
+                self.mode = AppMode::ConfirmQuit;
             }
             _ => {}
         }
@@ -413,7 +417,6 @@ impl App {
             prompt: String::new(),
             allowed_tools: vec![],
             group,
-            auto_start: false,
             command: None,
         };
 
@@ -432,6 +435,7 @@ impl App {
         }
 
         self.mode = AppMode::Normal;
+        self.sync_docked_session()?;
         Ok(())
     }
 
@@ -446,97 +450,58 @@ impl App {
         self.update_selected_session();
     }
 
-    fn dock_session(&mut self) -> anyhow::Result<()> {
-        let Some(id) = self.selected_session_id else {
-            return Ok(());
-        };
-        let Some(session) = self.session_manager.get(id) else {
-            return Ok(());
-        };
-        let Some(ref win_name) = session.tmux_window_name else {
-            return Ok(());
-        };
-        let win_name = win_name.clone();
-
-        let src = format!("{}:{}", TMUX_SESSION, win_name);
-        let dst = format!("{}:{}", TMUX_SESSION, crate::tmux::TUI_WINDOW);
-
-        self.tmux.join_pane(TMUX_SERVER, &src, &dst, 65)?;
-
-        // Focus the docked session pane (pane index 1)
-        let pane_target = format!("{}:{}.1", TMUX_SESSION, crate::tmux::TUI_WINDOW);
-        let _ = self.tmux.select_pane(TMUX_SERVER, &pane_target);
-
-        // Bind prefix+Escape to switch back to TUI pane and send Escape (triggers undock)
+    pub fn setup_tab_binding(&self) -> anyhow::Result<()> {
         let tui_pane = format!("{}:{}.0", TMUX_SESSION, crate::tmux::TUI_WINDOW);
-        let bind_cmd = format!(
-            "tmux -L {} select-pane -t {} \\; send-keys Escape",
-            TMUX_SERVER, tui_pane
-        );
-        let _ = self.tmux.bind_key(TMUX_SERVER, "Escape", &bind_cmd);
-
-        if let Some(session) = self.session_manager.get_mut(id) {
-            session.docked = true;
-        }
-
-        self.mode = AppMode::Docked {
-            session_id: id,
-            window_name: win_name,
-        };
+        self.tmux.bind_key_root(
+            TMUX_SERVER,
+            "Tab",
+            &[
+                "if-shell",
+                "-F",
+                "#{==:#{pane_index},1}",
+                &format!("select-pane -t {}", tui_pane),
+                "send-keys Tab",
+            ],
+        )?;
         Ok(())
     }
 
-    fn undock_session(&mut self) -> anyhow::Result<()> {
-        let AppMode::Docked {
-            session_id,
-            ref window_name,
-        } = self.mode
-        else {
+    pub fn sync_docked_session(&mut self) -> anyhow::Result<()> {
+        let new_id = self.selected_session_id;
+        if new_id == self.docked_id {
             return Ok(());
-        };
-        let window_name = window_name.clone();
-
-        let src = format!("{}:{}.1", TMUX_SESSION, crate::tmux::TUI_WINDOW);
-        self.tmux
-            .break_pane(TMUX_SERVER, &src, &window_name)?;
-
-        // Focus back to TUI pane
-        let pane_target = format!("{}:{}.0", TMUX_SESSION, crate::tmux::TUI_WINDOW);
-        let _ = self.tmux.select_pane(TMUX_SERVER, &pane_target);
-
-        // Remove the undock key binding
-        let _ = self.tmux.unbind_key(TMUX_SERVER, "Escape");
-
-        if let Some(session) = self.session_manager.get_mut(session_id) {
-            session.docked = false;
-            session.tmux_window_name = Some(window_name);
         }
 
-        self.mode = AppMode::Normal;
-        Ok(())
-    }
+        // Break old docked pane
+        if let Some(old_id) = self.docked_id {
+            if let Some(session) = self.session_manager.get_mut(old_id) {
+                if let Some(ref win_name) = session.tmux_window_name {
+                    let src = format!("{}:{}.1", TMUX_SESSION, crate::tmux::TUI_WINDOW);
+                    let _ = self.tmux.break_pane(TMUX_SERVER, &src, win_name);
+                }
+                session.docked = false;
+            }
+            self.docked_id = None;
+        }
 
-    fn handle_docked_key(&mut self, key: KeyCode) -> anyhow::Result<()> {
-        match key {
-            KeyCode::Esc => {
-                self.undock_session()?;
+        // Join new session's pane
+        if let Some(id) = new_id {
+            let win_name = self
+                .session_manager
+                .get(id)
+                .and_then(|s| s.tmux_window_name.clone());
+            if let Some(win_name) = win_name {
+                let src = format!("{}:{}", TMUX_SESSION, win_name);
+                let dst = format!("{}:{}", TMUX_SESSION, crate::tmux::TUI_WINDOW);
+                if self.tmux.join_pane(TMUX_SERVER, &src, &dst, 65).is_ok() {
+                    let tui_pane = format!("{}:{}.0", TMUX_SESSION, crate::tmux::TUI_WINDOW);
+                    let _ = self.tmux.select_pane(TMUX_SERVER, &tui_pane);
+                    self.docked_id = Some(id);
+                    if let Some(s) = self.session_manager.get_mut(id) {
+                        s.docked = true;
+                    }
+                }
             }
-            KeyCode::Char('q') => {
-                self.undock_session()?;
-                self.mode = AppMode::ConfirmQuit;
-            }
-            KeyCode::Char('j') | KeyCode::Down => {
-                self.move_selection(1);
-            }
-            KeyCode::Char('k') | KeyCode::Up => {
-                self.move_selection(-1);
-            }
-            KeyCode::Enter => {
-                // Undock current, then dock the newly selected session
-                self.undock_session()?;
-                self.dock_session()?;
-            }
-            _ => {}
         }
         Ok(())
     }
@@ -557,6 +522,17 @@ impl App {
 
     fn delete_selected(&mut self) -> anyhow::Result<()> {
         if let Some(id) = self.selected_session_id {
+            // Break docked pane if deleting the docked session
+            if self.docked_id == Some(id) {
+                if let Some(session) = self.session_manager.get(id) {
+                    if let Some(ref win_name) = session.tmux_window_name {
+                        let src = format!("{}:{}.1", TMUX_SESSION, crate::tmux::TUI_WINDOW);
+                        let _ = self.tmux.break_pane(TMUX_SERVER, &src, win_name);
+                    }
+                }
+                self.docked_id = None;
+            }
+
             // Remove any pending permissions for this session
             self.pending_permissions.retain(|p| p.session_id != id);
 
@@ -597,6 +573,17 @@ impl App {
             AppEvent::PollTick => {
                 self.session_manager.poll_sessions();
                 self.rebuild_tree();
+                // Check if docked session's window disappeared
+                if let Some(did) = self.docked_id {
+                    let has_window = self
+                        .session_manager
+                        .get(did)
+                        .and_then(|s| s.tmux_window_name.as_ref())
+                        .is_some();
+                    if !has_window {
+                        self.docked_id = None;
+                    }
+                }
             }
             AppEvent::SessionStatusChanged { session_id, status } => {
                 self.session_manager.set_status(session_id, status);

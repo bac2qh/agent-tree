@@ -35,6 +35,8 @@ pub trait TmuxOps: Send + Sync {
     fn select_pane(&self, server: &str, target: &str) -> Result<()>;
     fn bind_key(&self, server: &str, key: &str, command: &str) -> Result<()>;
     fn unbind_key(&self, server: &str, key: &str) -> Result<()>;
+    fn bind_key_root(&self, server: &str, key: &str, args: &[&str]) -> Result<()>;
+    fn unbind_key_root(&self, server: &str, key: &str) -> Result<()>;
     fn kill_server(&self, server: &str) -> Result<()>;
     fn display_popup(&self, server: &str, width: &str, height: &str, command: &str) -> Result<()>;
 }
@@ -249,6 +251,29 @@ impl TmuxOps for RealTmuxOps {
         Ok(())
     }
 
+    fn bind_key_root(&self, server: &str, key: &str, args: &[&str]) -> Result<()> {
+        let mut cmd = std::process::Command::new("tmux");
+        cmd.args(["-L", server, "bind-key", "-n", key]);
+        cmd.args(args);
+        let output = cmd.output()?;
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            anyhow::bail!("Failed to bind root key: {}", stderr);
+        }
+        Ok(())
+    }
+
+    fn unbind_key_root(&self, server: &str, key: &str) -> Result<()> {
+        let output = std::process::Command::new("tmux")
+            .args(["-L", server, "unbind-key", "-n", key])
+            .output()?;
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            anyhow::bail!("Failed to unbind root key: {}", stderr);
+        }
+        Ok(())
+    }
+
     fn kill_server(&self, server: &str) -> Result<()> {
         std::process::Command::new("tmux")
             .args(["-L", server, "kill-server"])
@@ -369,6 +394,14 @@ impl TmuxOps for MockTmuxOps {
     }
 
     fn unbind_key(&self, _server: &str, _key: &str) -> Result<()> {
+        Ok(())
+    }
+
+    fn bind_key_root(&self, _server: &str, _key: &str, _args: &[&str]) -> Result<()> {
+        Ok(())
+    }
+
+    fn unbind_key_root(&self, _server: &str, _key: &str) -> Result<()> {
         Ok(())
     }
 

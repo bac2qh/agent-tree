@@ -81,15 +81,10 @@ impl SessionManager {
         Ok(())
     }
 
-    /// Start all sessions marked with auto_start.
-    pub fn start_auto_sessions(&mut self) -> Result<()> {
-        let auto_ids: Vec<Uuid> = self
-            .sessions
-            .iter()
-            .filter(|s| s.config.auto_start)
-            .map(|s| s.id)
-            .collect();
-        for id in auto_ids {
+    /// Start all sessions.
+    pub fn start_all_sessions(&mut self) -> Result<()> {
+        let ids: Vec<Uuid> = self.sessions.iter().map(|s| s.id).collect();
+        for id in ids {
             self.start_session(id)?;
         }
         Ok(())

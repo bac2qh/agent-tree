@@ -13,7 +13,7 @@ prompt = "do something"
     assert_eq!(config.sessions.len(), 1);
     assert_eq!(config.sessions[0].name, "test");
     assert_eq!(config.sessions[0].group, "default"); // default
-    assert!(!config.sessions[0].auto_start); // default false
+    assert_eq!(config.sessions[0].command, None); // default none
 }
 
 #[test]
@@ -27,7 +27,6 @@ project_dir = "/code/proj"
 prompt = "refactor auth"
 allowed_tools = ["Read", "Edit"]
 group = "alpha"
-auto_start = true
 command = "./mock.sh"
 "#;
     let config: Config = toml::from_str(toml).unwrap();
@@ -36,7 +35,6 @@ command = "./mock.sh"
     assert_eq!(s.name, "refactor");
     assert_eq!(s.allowed_tools, vec!["Read", "Edit"]);
     assert_eq!(s.group, "alpha");
-    assert!(s.auto_start);
     assert_eq!(s.command.as_deref(), Some("./mock.sh"));
 }
 

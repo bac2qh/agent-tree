@@ -32,8 +32,6 @@ pub struct SessionConfig {
     pub allowed_tools: Vec<String>,
     #[serde(default = "default_group")]
     pub group: String,
-    #[serde(default)]
-    pub auto_start: bool,
     /// Override the command (default: "claude"). Use for mock testing.
     #[serde(default)]
     pub command: Option<String>,

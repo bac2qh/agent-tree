@@ -126,8 +126,12 @@ async fn run_tui(config: Config, tmux: Arc<dyn TmuxOps>) -> Result<()> {
     let mut app = App::new(&config, tx.clone(), tmux);
 
     // Start auto-start sessions
-    app.session_manager.start_auto_sessions()?;
+    app.session_manager.start_all_sessions()?;
     app.rebuild_tree();
+
+    // Set up Tab binding for focus toggle and dock first selected session
+    app.setup_tab_binding()?;
+    app.sync_docked_session()?;
 
     // Terminal setup
     enable_raw_mode()?;

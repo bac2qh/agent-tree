@@ -24,7 +24,7 @@ fn test_session_config(name: &str) -> SessionConfig {
         prompt: "test prompt".into(),
         allowed_tools: vec![],
         group: "test".into(),
-        auto_start: false,
+
         command: Some("echo hello".into()),
     }
 }

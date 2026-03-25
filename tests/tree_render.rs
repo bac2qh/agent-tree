@@ -22,7 +22,7 @@ fn session(name: &str, group: &str) -> SessionConfig {
         prompt: "".into(),
         allowed_tools: vec![],
         group: group.into(),
-        auto_start: false,
+
         command: None,
     }
 }

@@ -18,15 +18,6 @@ pub fn render_status_bar(f: &mut Frame, area: Rect, has_permission: bool, mode: 
             sep(),
             hint("Esc", "Cancel"),
         ],
-        AppMode::Docked { .. } => vec![
-            hint("prefix+Esc", "Undock"),
-            sep(),
-            hint("j/k", "Navigate"),
-            sep(),
-            hint("Enter", "Switch"),
-            sep(),
-            hint("q", "Quit"),
-        ],
         AppMode::ConfirmQuit => vec![
             hint("y/Enter", "Confirm quit"),
             sep(),
@@ -34,9 +25,9 @@ pub fn render_status_bar(f: &mut Frame, area: Rect, has_permission: bool, mode: 
         ],
         AppMode::Normal => {
             let mut h = vec![
-                hint("j/k", "Navigate"),
+                hint("Tab", "Toggle"),
                 sep(),
-                hint("Enter", "Dock"),
+                hint("↑/↓", "Navigate"),
                 sep(),
                 hint("n", "New"),
                 sep(),
