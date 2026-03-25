@@ -16,7 +16,7 @@ use crate::config::{Config, SessionConfig};
 use crate::events::{AppEvent, PermissionResponse};
 use crate::session::manager::SessionManager;
 use crate::session::types::{PendingPermission, SessionStatus};
-use crate::tmux::{TmuxOps, TMUX_SERVER, TMUX_SESSION};
+use crate::tmux::{self, TmuxOps, TMUX_SERVER};
 use crate::tree::render;
 use crate::ui::{detail_panel, status_bar, tree_panel};
 
@@ -52,17 +52,15 @@ pub struct App {
     event_tx: mpsc::UnboundedSender<AppEvent>,
 }
 
-#[allow(dead_code)]
 pub struct PendingPermissionEntry {
     pub session_id: Uuid,
     pub tool_name: String,
-    pub tool_input: String,
     pub response_tx: tokio::sync::oneshot::Sender<PermissionResponse>,
 }
 
 impl App {
     pub fn new(config: &Config, tx: mpsc::UnboundedSender<AppEvent>, tmux: Arc<dyn TmuxOps>) -> Self {
-        let session_manager = SessionManager::new(config, tx.clone(), tmux.clone());
+        let session_manager = SessionManager::new(config, tmux.clone());
         let rendered_lines = render::build_flat_lines(&session_manager);
         let mut list_state = ListState::default();
         if !rendered_lines.is_empty() {
@@ -151,11 +149,7 @@ impl App {
     }
 
     fn draw_new_session_dialog(&self, f: &mut Frame, area: Rect) {
-        let dialog_width = 70u16.min(area.width.saturating_sub(4));
-        let dialog_height = 11u16;
-        let x = (area.width.saturating_sub(dialog_width)) / 2;
-        let y = (area.height.saturating_sub(dialog_height)) / 2;
-        let dialog_area = Rect::new(x, y, dialog_width, dialog_height);
+        let dialog_area = centered_rect(70, 11, area);
 
         f.render_widget(Clear, dialog_area);
 
@@ -244,11 +238,7 @@ impl App {
     }
 
     fn draw_confirm_quit_dialog(&self, f: &mut Frame, area: Rect) {
-        let dialog_width = 34u16.min(area.width.saturating_sub(4));
-        let dialog_height = 5u16;
-        let x = (area.width.saturating_sub(dialog_width)) / 2;
-        let y = (area.height.saturating_sub(dialog_height)) / 2;
-        let dialog_area = Rect::new(x, y, dialog_width, dialog_height);
+        let dialog_area = centered_rect(34, 5, area);
 
         f.render_widget(Clear, dialog_area);
 
@@ -265,7 +255,7 @@ impl App {
         let inner = block.inner(dialog_area);
         f.render_widget(block, dialog_area);
 
-        let lines = vec![
+        let lines = [
             Line::from(Span::styled(
                 "Kill tmux server & quit?",
                 Style::default().fg(CatppuccinFrappe::TEXT),
@@ -308,8 +298,7 @@ impl App {
             KeyCode::Tab => {
                 // Focus session pane (Tab passed through by tmux when TUI is focused)
                 if self.docked_id.is_some() {
-                    let pane = format!("{}:{}.1", TMUX_SESSION, crate::tmux::TUI_WINDOW);
-                    let _ = self.tmux.select_pane(TMUX_SERVER, &pane);
+                    let _ = self.tmux.select_pane(TMUX_SERVER, &tmux::tui_pane(1));
                 }
             }
             KeyCode::Char('a') => {
@@ -451,7 +440,7 @@ impl App {
     }
 
     pub fn setup_tab_binding(&self) -> anyhow::Result<()> {
-        let tui_pane = format!("{}:{}.0", TMUX_SESSION, crate::tmux::TUI_WINDOW);
+        let tui = tmux::tui_pane(0);
         self.tmux.bind_key_root(
             TMUX_SERVER,
             "Tab",
@@ -459,7 +448,7 @@ impl App {
                 "if-shell",
                 "-F",
                 "#{==:#{pane_index},1}",
-                &format!("select-pane -t {}", tui_pane),
+                &format!("select-pane -t {}", tui),
                 "send-keys Tab",
             ],
         )?;
@@ -482,8 +471,8 @@ impl App {
         match (old_docked, new_win.as_deref()) {
             // Swap: already docked, navigating to a different session
             (Some(old_id), Some(new_win_name)) => {
-                let docked_pane = format!("{}:{}.1", TMUX_SESSION, crate::tmux::TUI_WINDOW);
-                let new_pane = format!("{}:{}.0", TMUX_SESSION, new_win_name);
+                let docked_pane = tmux::tui_pane(1);
+                let new_pane = format!("{}.0", tmux::session_target(new_win_name));
                 if self
                     .tmux
                     .swap_pane(TMUX_SERVER, &new_pane, &docked_pane)
@@ -508,16 +497,14 @@ impl App {
                         }
                     }
                     // Keep focus on TUI pane after swap
-                    let tui_pane = format!("{}:{}.0", TMUX_SESSION, crate::tmux::TUI_WINDOW);
-                    let _ = self.tmux.select_pane(TMUX_SERVER, &tui_pane);
+                    let _ = self.tmux.select_pane(TMUX_SERVER, &tmux::tui_pane(0));
                 }
             }
             // Undock: was docked, navigated to group header (no session)
             (Some(old_id), None) => {
                 if let Some(session) = self.session_manager.get_mut(old_id) {
                     if let Some(ref win_name) = session.tmux_window_name {
-                        let src = format!("{}:{}.1", TMUX_SESSION, crate::tmux::TUI_WINDOW);
-                        let _ = self.tmux.break_pane(TMUX_SERVER, &src, win_name);
+                        let _ = self.tmux.break_pane(TMUX_SERVER, &tmux::tui_pane(1), win_name);
                     }
                     session.docked = false;
                 }
@@ -525,11 +512,10 @@ impl App {
             }
             // Initial dock: nothing docked yet
             (None, Some(new_win_name)) => {
-                let src = format!("{}:{}", TMUX_SESSION, new_win_name);
-                let dst = format!("{}:{}", TMUX_SESSION, crate::tmux::TUI_WINDOW);
+                let src = tmux::session_target(new_win_name);
+                let dst = tmux::session_target(tmux::TUI_WINDOW);
                 if self.tmux.join_pane(TMUX_SERVER, &src, &dst, 65).is_ok() {
-                    let tui_pane = format!("{}:{}.0", TMUX_SESSION, crate::tmux::TUI_WINDOW);
-                    let _ = self.tmux.select_pane(TMUX_SERVER, &tui_pane);
+                    let _ = self.tmux.select_pane(TMUX_SERVER, &tmux::tui_pane(0));
                     self.docked_id = new_id;
                     if let Some(id) = new_id {
                         if let Some(s) = self.session_manager.get_mut(id) {
@@ -564,8 +550,7 @@ impl App {
             if self.docked_id == Some(id) {
                 if let Some(session) = self.session_manager.get(id) {
                     if let Some(ref win_name) = session.tmux_window_name {
-                        let src = format!("{}:{}.1", TMUX_SESSION, crate::tmux::TUI_WINDOW);
-                        let _ = self.tmux.break_pane(TMUX_SERVER, &src, win_name);
+                        let _ = self.tmux.break_pane(TMUX_SERVER, &tmux::tui_pane(1), win_name);
                     }
                 }
                 self.docked_id = None;
@@ -586,12 +571,10 @@ impl App {
             self.pending_permissions
                 .iter()
                 .position(|p| p.session_id == sid)
+        } else if self.pending_permissions.is_empty() {
+            None
         } else {
-            if self.pending_permissions.is_empty() {
-                None
-            } else {
-                Some(0)
-            }
+            Some(0)
         };
 
         if let Some(idx) = idx {
@@ -637,20 +620,18 @@ impl App {
             AppEvent::PermissionRequest {
                 session_id,
                 tool_name,
-                tool_input,
+                tool_input: _,
                 response_tx,
             } => {
                 if let Some(session) = self.session_manager.get_mut(session_id) {
                     session.status = SessionStatus::PermissionNeeded;
                     session.pending_permission = Some(PendingPermission {
                         tool_name: tool_name.clone(),
-                        tool_input: tool_input.clone(),
                     });
                 }
                 self.pending_permissions.push(PendingPermissionEntry {
                     session_id,
                     tool_name,
-                    tool_input,
                     response_tx,
                 });
                 self.rebuild_tree();
@@ -702,7 +683,6 @@ impl App {
                     }
                 }
             }
-            AppEvent::Key(_) | AppEvent::Tick => {}
         }
     }
 
@@ -754,21 +734,21 @@ impl App {
     }
 }
 
+fn centered_rect(width: u16, height: u16, area: Rect) -> Rect {
+    let w = width.min(area.width.saturating_sub(4));
+    let x = (area.width.saturating_sub(w)) / 2;
+    let y = (area.height.saturating_sub(height)) / 2;
+    Rect::new(x, y, w, height)
+}
+
 fn derive_session_name(project_dir: &str) -> String {
     let folder = Path::new(project_dir)
         .file_name()
         .map(|f| f.to_string_lossy().to_string())
         .unwrap_or_else(|| "unnamed".to_string());
 
-    let branch = std::process::Command::new("git")
-        .args(["-C", project_dir, "rev-parse", "--abbrev-ref", "HEAD"])
-        .output()
-        .ok()
-        .filter(|o| o.status.success())
-        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string());
-
-    match branch {
-        Some(b) if !b.is_empty() => format!("{}/{}", folder, b),
-        _ => folder,
+    match crate::git::git_branch(project_dir) {
+        Some(b) => format!("{}/{}", folder, b),
+        None => folder,
     }
 }

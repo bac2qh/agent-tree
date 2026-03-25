@@ -1,27 +1,23 @@
 use anyhow::Result;
 use std::collections::HashMap;
 use std::sync::Arc;
-use tokio::sync::mpsc;
 use uuid::Uuid;
 
 use crate::config::{Config, SessionConfig};
-use crate::events::AppEvent;
 use crate::session::process;
 use crate::session::types::{Session, SessionStatus};
-use crate::tmux::{TmuxOps, TMUX_SERVER, TMUX_SESSION};
+use crate::tmux::{self, TmuxOps, TMUX_SERVER};
 
 pub struct SessionManager {
     pub sessions: Vec<Session>,
     id_index: HashMap<Uuid, usize>,
-    #[allow(dead_code)]
-    tx: mpsc::UnboundedSender<AppEvent>,
     hook_port: u16,
     pub tmux: Arc<dyn TmuxOps>,
     poll_count: u32,
 }
 
 impl SessionManager {
-    pub fn new(config: &Config, tx: mpsc::UnboundedSender<AppEvent>, tmux: Arc<dyn TmuxOps>) -> Self {
+    pub fn new(config: &Config, tmux: Arc<dyn TmuxOps>) -> Self {
         let sessions: Vec<Session> = config
             .sessions
             .iter()
@@ -35,7 +31,6 @@ impl SessionManager {
         Self {
             sessions,
             id_index,
-            tx,
             hook_port: config.hook_port,
             tmux,
             poll_count: 0,
@@ -133,7 +128,7 @@ impl SessionManager {
         for (id, win_name, docked) in running_ids {
             if docked {
                 // Docked session: its pane lives inside the TUI window as pane 1
-                let target = format!("{}:{}.1", TMUX_SESSION, crate::tmux::TUI_WINDOW);
+                let target = tmux::tui_pane(1);
                 if let Ok(content) = self.tmux.capture_pane(TMUX_SERVER, &target, 200) {
                     if let Some(session) = self.get_mut(id) {
                         session.update_captured_content(content);
@@ -142,7 +137,7 @@ impl SessionManager {
                 continue;
             }
 
-            let target = format!("{}:{}", TMUX_SESSION, win_name);
+            let target = tmux::session_target(&win_name);
 
             // Check if window still exists
             match self.tmux.window_exists(TMUX_SERVER, &target) {
@@ -194,13 +189,7 @@ impl SessionManager {
         for session in &mut self.sessions {
             let dir = &session.config.project_dir;
 
-            // Get branch name
-            session.git_branch = std::process::Command::new("git")
-                .args(["-C", dir, "rev-parse", "--abbrev-ref", "HEAD"])
-                .output()
-                .ok()
-                .filter(|o| o.status.success())
-                .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string());
+            session.git_branch = crate::git::git_branch(dir);
 
             // Get dirty status from porcelain output
             session.git_dirty = std::process::Command::new("git")
@@ -250,7 +239,7 @@ impl SessionManager {
 
         // Kill tmux window if it exists
         if let Some(ref win_name) = self.sessions[idx].tmux_window_name {
-            let target = format!("{}:{}", TMUX_SESSION, win_name);
+            let target = tmux::session_target(win_name);
             let _ = self.tmux.kill_window(TMUX_SERVER, &target);
         }
 
@@ -265,21 +254,4 @@ impl SessionManager {
         Ok(())
     }
 
-    /// Groups as ordered unique list.
-    pub fn groups(&self) -> Vec<String> {
-        let mut seen = Vec::new();
-        for s in &self.sessions {
-            if !seen.contains(&s.config.group) {
-                seen.push(s.config.group.clone());
-            }
-        }
-        seen
-    }
-
-    pub fn sessions_in_group(&self, group: &str) -> Vec<&Session> {
-        self.sessions
-            .iter()
-            .filter(|s| s.config.group == group)
-            .collect()
-    }
 }

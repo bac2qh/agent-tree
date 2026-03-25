@@ -1,6 +1,5 @@
 use std::sync::Arc;
 use agent_tree::config::{Config, SessionConfig};
-use agent_tree::events::AppEvent;
 use agent_tree::session::manager::SessionManager;
 use agent_tree::tmux::MockTmuxOps;
 use agent_tree::tree::render;
@@ -10,9 +9,8 @@ fn make_manager(sessions: Vec<SessionConfig>) -> SessionManager {
         hook_port: 19280,
         sessions,
     };
-    let (tx, _rx) = tokio::sync::mpsc::unbounded_channel::<AppEvent>();
     let tmux: Arc<dyn agent_tree::tmux::TmuxOps> = Arc::new(MockTmuxOps::new());
-    SessionManager::new(&config, tx, tmux)
+    SessionManager::new(&config, tmux)
 }
 
 fn session(name: &str, group: &str) -> SessionConfig {

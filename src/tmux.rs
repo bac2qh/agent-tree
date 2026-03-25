@@ -4,6 +4,16 @@ pub const TMUX_SERVER: &str = "agent-tree";
 pub const TMUX_SESSION: &str = "main";
 pub const TUI_WINDOW: &str = "tree";
 
+/// Format a pane target within the TUI window, e.g. "main:tree.0"
+pub fn tui_pane(idx: u8) -> String {
+    format!("{}:{}.{}", TMUX_SESSION, TUI_WINDOW, idx)
+}
+
+/// Format a session window target, e.g. "main:win-name"
+pub fn session_target(win: &str) -> String {
+    format!("{}:{}", TMUX_SESSION, win)
+}
+
 pub trait TmuxOps: Send + Sync {
     fn has_session(&self, server: &str, session: &str) -> Result<bool>;
     fn create_session(
@@ -21,22 +31,15 @@ pub trait TmuxOps: Send + Sync {
         working_dir: &str,
         command: Option<&str>,
     ) -> Result<()>;
-    #[allow(dead_code)]
     fn kill_window(&self, server: &str, target: &str) -> Result<()>;
     fn window_exists(&self, server: &str, target: &str) -> Result<bool>;
     fn capture_pane(&self, server: &str, target: &str, lines: u16) -> Result<String>;
     fn send_keys(&self, server: &str, target: &str, keys: &str) -> Result<()>;
-    fn select_window(&self, server: &str, target: &str) -> Result<()>;
-    #[allow(dead_code)]
-    fn list_windows(&self, server: &str, session: &str) -> Result<Vec<String>>;
     fn attach(&self, server: &str, session: &str) -> Result<()>;
     fn join_pane(&self, server: &str, src: &str, dst: &str, size_percent: u16) -> Result<()>;
     fn break_pane(&self, server: &str, src: &str, new_window_name: &str) -> Result<()>;
     fn select_pane(&self, server: &str, target: &str) -> Result<()>;
-    fn bind_key(&self, server: &str, key: &str, command: &str) -> Result<()>;
-    fn unbind_key(&self, server: &str, key: &str) -> Result<()>;
     fn bind_key_root(&self, server: &str, key: &str, args: &[&str]) -> Result<()>;
-    fn unbind_key_root(&self, server: &str, key: &str) -> Result<()>;
     fn kill_server(&self, server: &str) -> Result<()>;
     fn swap_pane(&self, server: &str, src: &str, dst: &str) -> Result<()>;
     fn display_popup(&self, server: &str, width: &str, height: &str, command: &str) -> Result<()>;
@@ -155,35 +158,6 @@ impl TmuxOps for RealTmuxOps {
         Ok(())
     }
 
-    fn select_window(&self, server: &str, target: &str) -> Result<()> {
-        std::process::Command::new("tmux")
-            .args(["-L", server, "select-window", "-t", target])
-            .output()?;
-        Ok(())
-    }
-
-    fn list_windows(&self, server: &str, session: &str) -> Result<Vec<String>> {
-        let output = std::process::Command::new("tmux")
-            .args([
-                "-L",
-                server,
-                "list-windows",
-                "-t",
-                session,
-                "-F",
-                "#{window_name}",
-            ])
-            .output()?;
-        if !output.status.success() {
-            return Ok(vec![]);
-        }
-        let names = String::from_utf8_lossy(&output.stdout)
-            .lines()
-            .map(|s| s.to_string())
-            .collect();
-        Ok(names)
-    }
-
     fn attach(&self, server: &str, session: &str) -> Result<()> {
         let status = std::process::Command::new("tmux")
             .args(["-L", server, "attach", "-t", session])
@@ -230,28 +204,6 @@ impl TmuxOps for RealTmuxOps {
         Ok(())
     }
 
-    fn bind_key(&self, server: &str, key: &str, command: &str) -> Result<()> {
-        let output = std::process::Command::new("tmux")
-            .args(["-L", server, "bind-key", key, "run-shell", command])
-            .output()?;
-        if !output.status.success() {
-            let stderr = String::from_utf8_lossy(&output.stderr);
-            anyhow::bail!("Failed to bind key: {}", stderr);
-        }
-        Ok(())
-    }
-
-    fn unbind_key(&self, server: &str, key: &str) -> Result<()> {
-        let output = std::process::Command::new("tmux")
-            .args(["-L", server, "unbind-key", key])
-            .output()?;
-        if !output.status.success() {
-            let stderr = String::from_utf8_lossy(&output.stderr);
-            anyhow::bail!("Failed to unbind key: {}", stderr);
-        }
-        Ok(())
-    }
-
     fn bind_key_root(&self, server: &str, key: &str, args: &[&str]) -> Result<()> {
         let mut cmd = std::process::Command::new("tmux");
         cmd.args(["-L", server, "bind-key", "-n", key]);
@@ -260,17 +212,6 @@ impl TmuxOps for RealTmuxOps {
         if !output.status.success() {
             let stderr = String::from_utf8_lossy(&output.stderr);
             anyhow::bail!("Failed to bind root key: {}", stderr);
-        }
-        Ok(())
-    }
-
-    fn unbind_key_root(&self, server: &str, key: &str) -> Result<()> {
-        let output = std::process::Command::new("tmux")
-            .args(["-L", server, "unbind-key", "-n", key])
-            .output()?;
-        if !output.status.success() {
-            let stderr = String::from_utf8_lossy(&output.stderr);
-            anyhow::bail!("Failed to unbind root key: {}", stderr);
         }
         Ok(())
     }
@@ -301,13 +242,18 @@ impl TmuxOps for RealTmuxOps {
     }
 }
 
-#[allow(dead_code)]
 pub struct MockTmuxOps {
     pub windows: std::sync::Mutex<Vec<String>>,
     pub captured: std::sync::Mutex<std::collections::HashMap<String, String>>,
 }
 
-#[allow(dead_code)]
+impl Default for MockTmuxOps {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+#[allow(dead_code)] // used by integration tests
 impl MockTmuxOps {
     pub fn new() -> Self {
         Self {
@@ -377,14 +323,6 @@ impl TmuxOps for MockTmuxOps {
         Ok(())
     }
 
-    fn select_window(&self, _server: &str, _target: &str) -> Result<()> {
-        Ok(())
-    }
-
-    fn list_windows(&self, _server: &str, _session: &str) -> Result<Vec<String>> {
-        Ok(self.windows.lock().unwrap().clone())
-    }
-
     fn attach(&self, _server: &str, _session: &str) -> Result<()> {
         Ok(())
     }
@@ -401,19 +339,7 @@ impl TmuxOps for MockTmuxOps {
         Ok(())
     }
 
-    fn bind_key(&self, _server: &str, _key: &str, _command: &str) -> Result<()> {
-        Ok(())
-    }
-
-    fn unbind_key(&self, _server: &str, _key: &str) -> Result<()> {
-        Ok(())
-    }
-
     fn bind_key_root(&self, _server: &str, _key: &str, _args: &[&str]) -> Result<()> {
-        Ok(())
-    }
-
-    fn unbind_key_root(&self, _server: &str, _key: &str) -> Result<()> {
         Ok(())
     }
 

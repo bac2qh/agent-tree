@@ -1,12 +1,8 @@
-use crossterm::event::KeyEvent;
 use uuid::Uuid;
 
 use crate::session::types::SessionStatus;
 
-#[allow(dead_code)]
 pub enum AppEvent {
-    Key(KeyEvent),
-    Tick,
     PollTick,
     SessionStatusChanged {
         session_id: Uuid,

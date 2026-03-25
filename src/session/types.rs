@@ -1,8 +1,10 @@
+use ratatui::style::Color;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::time::Instant;
 use uuid::Uuid;
 
+use crate::colors::CatppuccinFrappe;
 use crate::config::SessionConfig;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -33,6 +35,20 @@ impl SessionStatus {
         }
     }
 
+    pub fn color(&self) -> Color {
+        match self {
+            SessionStatus::Running => CatppuccinFrappe::GREEN,
+            SessionStatus::ToolUse(_) => CatppuccinFrappe::SAPPHIRE,
+            SessionStatus::Idle => CatppuccinFrappe::YELLOW,
+            SessionStatus::PermissionNeeded => CatppuccinFrappe::RED,
+            SessionStatus::SubagentRunning(_) => CatppuccinFrappe::MAUVE,
+            SessionStatus::Completed => CatppuccinFrappe::TEAL,
+            SessionStatus::Error(_) => CatppuccinFrappe::RED,
+            SessionStatus::Pending => CatppuccinFrappe::SUBTEXT0,
+            SessionStatus::Starting => CatppuccinFrappe::YELLOW,
+        }
+    }
+
     pub fn label(&self) -> String {
         match self {
             SessionStatus::Pending => "PEND".to_string(),
@@ -55,10 +71,8 @@ impl SessionStatus {
 }
 
 #[derive(Debug, Clone)]
-#[allow(dead_code)]
 pub struct PendingPermission {
     pub tool_name: String,
-    pub tool_input: String,
 }
 
 const IDLE_THRESHOLD_SECS: u64 = 15;
