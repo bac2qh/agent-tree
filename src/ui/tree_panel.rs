@@ -60,9 +60,14 @@ pub fn render_tree_panel(
                 let line1 = Line::from(spans);
 
                 if let Some(ref subtitle) = line.subtitle {
+                    let subtitle_color = if line.is_permission {
+                        CatppuccinFrappe::RED
+                    } else {
+                        CatppuccinFrappe::SURFACE2
+                    };
                     let line2 = Line::from(Span::styled(
                         format!("  {}", subtitle),
-                        Style::default().fg(CatppuccinFrappe::SURFACE2),
+                        Style::default().fg(subtitle_color),
                     ));
                     ListItem::new(vec![line1, line2])
                 } else {

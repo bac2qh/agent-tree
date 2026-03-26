@@ -140,6 +140,9 @@ impl Session {
         if let Some(ref d) = self.git_dirty {
             parts.push(d.clone());
         }
+        if let Some(ref perm) = self.pending_permission {
+            parts.push(format!("PERM:{}", perm.tool_name));
+        }
         if parts.is_empty() {
             None
         } else {
