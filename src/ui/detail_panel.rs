@@ -50,7 +50,7 @@ fn render_header(f: &mut Frame, area: Rect, session: &Session) {
 
     let mut header_lines = vec![Line::from(vec![
         Span::styled(
-            format!("Session: \"{}\"", session.config.name),
+            format!("Session: \"{}\"", session.display_name()),
             Style::default()
                 .fg(CatppuccinFrappe::TEXT)
                 .add_modifier(Modifier::BOLD),

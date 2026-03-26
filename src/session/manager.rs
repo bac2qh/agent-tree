@@ -190,6 +190,8 @@ impl SessionManager {
             let dir = &session.config.project_dir;
 
             session.git_branch = crate::git::git_branch(dir);
+            session.git_repo_name = crate::git::git_repo_name(dir);
+            session.git_worktree = crate::git::git_worktree_name(dir);
 
             // Get dirty status from porcelain output
             session.git_dirty = std::process::Command::new("git")

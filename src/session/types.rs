@@ -91,6 +91,9 @@ pub struct Session {
     content_hash_since: Option<Instant>,
     pub git_branch: Option<String>,
     pub git_dirty: Option<String>,
+    pub git_repo_name: Option<String>,
+    pub git_worktree: Option<String>,
+    pub auto_name: bool,
     pub current_tool: Option<String>,
     pub hook_driven: bool,
 }
@@ -110,8 +113,37 @@ impl Session {
             content_hash_since: None,
             git_branch: None,
             git_dirty: None,
+            git_repo_name: None,
+            git_worktree: None,
+            auto_name: false,
             current_tool: None,
             hook_driven: false,
+        }
+    }
+
+    pub fn display_name(&self) -> String {
+        if !self.auto_name {
+            return self.config.name.clone();
+        }
+        let base = self.git_repo_name.as_deref().unwrap_or(&self.config.name);
+        match &self.git_worktree {
+            Some(wt) => format!("{} [wt:{}]", base, wt),
+            None => base.to_string(),
+        }
+    }
+
+    pub fn display_subtitle(&self) -> Option<String> {
+        let mut parts = Vec::new();
+        if let Some(ref b) = self.git_branch {
+            parts.push(b.clone());
+        }
+        if let Some(ref d) = self.git_dirty {
+            parts.push(d.clone());
+        }
+        if parts.is_empty() {
+            None
+        } else {
+            Some(parts.join(" "))
         }
     }
 

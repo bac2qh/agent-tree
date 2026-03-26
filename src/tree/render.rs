@@ -18,35 +18,17 @@ pub struct RenderedLine {
 }
 
 pub fn build_flat_lines(manager: &SessionManager) -> Vec<RenderedLine> {
-    let home = std::env::var("HOME").unwrap_or_default();
-
     manager
         .sessions
         .iter()
         .map(|session| {
             let is_perm = session.status == SessionStatus::PermissionNeeded;
 
-            // Build subtitle: tilde-collapsed path + git branch + dirty
-            let mut subtitle_parts = Vec::new();
-            let path = if !home.is_empty() && session.config.project_dir.starts_with(&home) {
-                format!("~{}", &session.config.project_dir[home.len()..])
-            } else {
-                session.config.project_dir.clone()
-            };
-            subtitle_parts.push(path);
-
-            if let Some(ref branch) = session.git_branch {
-                subtitle_parts.push(format!(" {}", branch));
-            }
-            if let Some(ref dirty) = session.git_dirty {
-                subtitle_parts.push(format!(" {}", dirty));
-            }
-
-            let subtitle = Some(subtitle_parts.concat());
+            let subtitle = session.display_subtitle();
 
             RenderedLine {
                 prefix: String::new(),
-                label: session.config.name.clone(),
+                label: session.display_name(),
                 status_icon: Some(session.status.icon().to_string()),
                 status_color: Some(session.status.color()),
                 status_label: Some(session.status.label().to_string()),

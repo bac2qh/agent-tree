@@ -63,12 +63,12 @@ fn flat_list_session_status_icons() {
 }
 
 #[test]
-fn flat_list_subtitle_has_path() {
+fn flat_list_subtitle_none_without_git() {
     let manager = make_manager(vec![session("task-a", "alpha")]);
     let lines = render::build_flat_lines(&manager);
     assert_eq!(lines.len(), 1);
-    let subtitle = lines[0].subtitle.as_deref().unwrap();
-    assert!(subtitle.contains("/tmp/test-project"), "subtitle should contain path, got: {}", subtitle);
+    // No git info → subtitle is None (path is no longer shown in subtitle)
+    assert!(lines[0].subtitle.is_none());
 }
 
 #[test]

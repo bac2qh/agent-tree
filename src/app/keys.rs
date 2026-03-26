@@ -116,7 +116,8 @@ impl App {
             project_dir
         };
 
-        let name = if name.is_empty() {
+        let user_left_name_empty = name.is_empty();
+        let name = if user_left_name_empty {
             derive_session_name(&project_dir)
         } else {
             name
@@ -141,6 +142,11 @@ impl App {
         };
 
         let id = self.session_manager.add_session(config);
+        if user_left_name_empty {
+            if let Some(session) = self.session_manager.get_mut(id) {
+                session.auto_name = true;
+            }
+        }
         self.rebuild_tree();
         self.session_manager.start_session(id)?;
         self.rebuild_tree();
@@ -229,13 +235,8 @@ impl App {
 }
 
 pub(super) fn derive_session_name(project_dir: &str) -> String {
-    let folder = Path::new(project_dir)
+    Path::new(project_dir)
         .file_name()
         .map(|f| f.to_string_lossy().to_string())
-        .unwrap_or_else(|| "unnamed".to_string());
-
-    match crate::git::git_branch(project_dir) {
-        Some(b) => format!("{}/{}", folder, b),
-        None => folder,
-    }
+        .unwrap_or_else(|| "unnamed".to_string())
 }
