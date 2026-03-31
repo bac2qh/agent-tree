@@ -13,7 +13,7 @@ mod ui;
 use anyhow::Result;
 use clap::Parser;
 use crossterm::{
-    event::{self, DisableMouseCapture, EnableMouseCapture, Event, KeyEventKind},
+    event::{self, DisableFocusChange, DisableMouseCapture, EnableFocusChange, EnableMouseCapture, Event, KeyEventKind},
     execute,
     terminal::{disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen},
 };
@@ -74,6 +74,9 @@ fn run_outer(cli: &Cli, tmux: Arc<dyn TmuxOps>) -> Result<()> {
         .output()?;
     std::process::Command::new("tmux")
         .args(["-L", TMUX_SERVER, "set-option", "-ga", "terminal-overrides", ",*:Tc"])
+        .output()?;
+    std::process::Command::new("tmux")
+        .args(["-L", TMUX_SERVER, "set-option", "-g", "focus-events", "on"])
         .output()?;
 
     // Absolutize config path so the inner process can find it
@@ -138,7 +141,7 @@ async fn run_tui(config: Config, tmux: Arc<dyn TmuxOps>) -> Result<()> {
     // Terminal setup
     enable_raw_mode()?;
     let mut stdout = io::stdout();
-    execute!(stdout, EnterAlternateScreen, EnableMouseCapture)?;
+    execute!(stdout, EnterAlternateScreen, EnableMouseCapture, EnableFocusChange)?;
     let backend = CrosstermBackend::new(stdout);
     let mut terminal = Terminal::new(backend)?;
 
@@ -150,7 +153,8 @@ async fn run_tui(config: Config, tmux: Arc<dyn TmuxOps>) -> Result<()> {
     execute!(
         terminal.backend_mut(),
         LeaveAlternateScreen,
-        DisableMouseCapture
+        DisableMouseCapture,
+        DisableFocusChange
     )?;
     terminal.show_cursor()?;
 
@@ -179,6 +183,12 @@ async fn run_loop<B: ratatui::backend::Backend + io::Write>(
                         }
                         Event::Mouse(mouse) => {
                             app.handle_mouse(mouse)?;
+                        }
+                        Event::FocusGained => {
+                            app.tui_active = true;
+                        }
+                        Event::FocusLost => {
+                            app.tui_active = false;
                         }
                         _ => {}
                     }
