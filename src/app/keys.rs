@@ -10,6 +10,7 @@ use super::{App, AppMode, NewSessionField, Panel};
 
 impl App {
     pub fn handle_key(&mut self, key: KeyCode) -> anyhow::Result<()> {
+        self.tui_active = true;
         match self.mode {
             AppMode::Normal => self.handle_normal_key(key),
             AppMode::NewSession => self.handle_new_session_key(key),
@@ -29,6 +30,7 @@ impl App {
             }
             KeyCode::Tab => {
                 if self.docked_id.is_some() {
+                    self.tui_active = false;
                     let _ = self.tmux.select_pane(TMUX_SERVER, &tmux::tui_pane(1));
                 } else {
                     self.focused_panel = match self.focused_panel {

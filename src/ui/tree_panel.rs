@@ -2,7 +2,7 @@ use ratatui::{
     layout::Rect,
     style::{Modifier, Style},
     text::{Line, Span},
-    widgets::{Block, Borders, List, ListItem, ListState},
+    widgets::{Block, BorderType, Borders, List, ListItem, ListState},
     Frame,
 };
 
@@ -78,23 +78,27 @@ pub fn render_tree_panel(
         })
         .collect();
 
-    let border_color = if focused {
-        CatppuccinFrappe::BLUE
+    let (border_color, border_type, title_style) = if focused {
+        (
+            CatppuccinFrappe::BLUE,
+            BorderType::Thick,
+            Style::default()
+                .fg(CatppuccinFrappe::BLUE)
+                .add_modifier(Modifier::BOLD),
+        )
     } else {
-        CatppuccinFrappe::BORDER
-    };
-    let title_style = if focused {
-        Style::default()
-            .fg(CatppuccinFrappe::BLUE)
-            .add_modifier(Modifier::BOLD)
-    } else {
-        Style::default().fg(CatppuccinFrappe::BLUE)
+        (
+            CatppuccinFrappe::SURFACE0,
+            BorderType::Plain,
+            Style::default().fg(CatppuccinFrappe::SURFACE0),
+        )
     };
 
     let block = Block::default()
         .borders(Borders::ALL)
+        .border_type(border_type)
         .border_style(Style::default().fg(border_color))
-        .title(Span::styled(" Sessions ", title_style));
+        .title(Span::styled(if focused { " ● Sessions " } else { " Sessions " }, title_style));
 
     let list = List::new(items)
         .block(block)

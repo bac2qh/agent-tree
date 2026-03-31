@@ -2,7 +2,7 @@ use ratatui::{
     layout::{Constraint, Direction, Layout, Rect},
     style::{Modifier, Style},
     text::{Line, Span},
-    widgets::{Block, Borders, Paragraph, Wrap},
+    widgets::{Block, BorderType, Borders, Paragraph, Wrap},
     Frame,
 };
 
@@ -10,23 +10,27 @@ use crate::colors::CatppuccinFrappe;
 use crate::session::types::Session;
 
 pub fn render_detail_panel(f: &mut Frame, area: Rect, session: Option<&Session>, focused: bool) {
-    let border_color = if focused {
-        CatppuccinFrappe::BLUE
+    let (border_color, border_type, title_style) = if focused {
+        (
+            CatppuccinFrappe::BLUE,
+            BorderType::Thick,
+            Style::default()
+                .fg(CatppuccinFrappe::BLUE)
+                .add_modifier(Modifier::BOLD),
+        )
     } else {
-        CatppuccinFrappe::BORDER
-    };
-    let title_style = if focused {
-        Style::default()
-            .fg(CatppuccinFrappe::BLUE)
-            .add_modifier(Modifier::BOLD)
-    } else {
-        Style::default().fg(CatppuccinFrappe::BLUE)
+        (
+            CatppuccinFrappe::SURFACE0,
+            BorderType::Plain,
+            Style::default().fg(CatppuccinFrappe::SURFACE0),
+        )
     };
 
     let block = Block::default()
         .borders(Borders::ALL)
+        .border_type(border_type)
         .border_style(Style::default().fg(border_color))
-        .title(Span::styled(" Detail ", title_style));
+        .title(Span::styled(if focused { " ● Detail " } else { " Detail " }, title_style));
 
     let Some(session) = session else {
         let empty = Paragraph::new("No session selected.")

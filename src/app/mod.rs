@@ -57,6 +57,7 @@ pub struct App {
     pub split_percent: u16,
     pub dragging_split: bool,
     pub focused_panel: Panel,
+    pub tui_active: bool,
     pub main_area_width: u16,
     pub(crate) tmux: Arc<dyn TmuxOps>,
     pub(crate) event_tx: mpsc::UnboundedSender<AppEvent>,
@@ -93,6 +94,7 @@ impl App {
             split_percent: 35,
             dragging_split: false,
             focused_panel: Panel::Tree,
+            tui_active: true,
             main_area_width: 0,
             tmux,
             event_tx: tx,
@@ -131,7 +133,7 @@ impl App {
                 chunks[0],
                 &self.rendered_lines,
                 &mut self.list_state,
-                true,
+                self.tui_active,
             );
         } else {
             let main_chunks = Layout::default()
