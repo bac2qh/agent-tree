@@ -6,7 +6,7 @@ use crate::events::PermissionResponse;
 use crate::session::types::SessionStatus;
 use crate::tmux::{self, TMUX_SERVER};
 
-use super::{App, AppMode, NewSessionField};
+use super::{App, AppMode, NewSessionField, Panel};
 
 impl App {
     pub fn handle_key(&mut self, key: KeyCode) -> anyhow::Result<()> {
@@ -30,6 +30,11 @@ impl App {
             KeyCode::Tab => {
                 if self.docked_id.is_some() {
                     let _ = self.tmux.select_pane(TMUX_SERVER, &tmux::tui_pane(1));
+                } else {
+                    self.focused_panel = match self.focused_panel {
+                        Panel::Tree => Panel::Detail,
+                        Panel::Detail => Panel::Tree,
+                    };
                 }
             }
             KeyCode::Char('a') => {

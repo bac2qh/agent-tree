@@ -14,6 +14,7 @@ pub fn render_tree_panel(
     area: Rect,
     lines: &[RenderedLine],
     list_state: &mut ListState,
+    focused: bool,
 ) {
     let items: Vec<ListItem> = lines
         .iter()
@@ -77,15 +78,23 @@ pub fn render_tree_panel(
         })
         .collect();
 
+    let border_color = if focused {
+        CatppuccinFrappe::BLUE
+    } else {
+        CatppuccinFrappe::BORDER
+    };
+    let title_style = if focused {
+        Style::default()
+            .fg(CatppuccinFrappe::BLUE)
+            .add_modifier(Modifier::BOLD)
+    } else {
+        Style::default().fg(CatppuccinFrappe::BLUE)
+    };
+
     let block = Block::default()
         .borders(Borders::ALL)
-        .border_style(Style::default().fg(CatppuccinFrappe::BORDER))
-        .title(Span::styled(
-            " Sessions ",
-            Style::default()
-                .fg(CatppuccinFrappe::BLUE)
-                .add_modifier(Modifier::BOLD),
-        ));
+        .border_style(Style::default().fg(border_color))
+        .title(Span::styled(" Sessions ", title_style));
 
     let list = List::new(items)
         .block(block)

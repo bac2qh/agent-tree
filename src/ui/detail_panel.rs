@@ -9,16 +9,24 @@ use ratatui::{
 use crate::colors::CatppuccinFrappe;
 use crate::session::types::Session;
 
-pub fn render_detail_panel(f: &mut Frame, area: Rect, session: Option<&Session>) {
+pub fn render_detail_panel(f: &mut Frame, area: Rect, session: Option<&Session>, focused: bool) {
+    let border_color = if focused {
+        CatppuccinFrappe::BLUE
+    } else {
+        CatppuccinFrappe::BORDER
+    };
+    let title_style = if focused {
+        Style::default()
+            .fg(CatppuccinFrappe::BLUE)
+            .add_modifier(Modifier::BOLD)
+    } else {
+        Style::default().fg(CatppuccinFrappe::BLUE)
+    };
+
     let block = Block::default()
         .borders(Borders::ALL)
-        .border_style(Style::default().fg(CatppuccinFrappe::BORDER))
-        .title(Span::styled(
-            " Detail ",
-            Style::default()
-                .fg(CatppuccinFrappe::BLUE)
-                .add_modifier(Modifier::BOLD),
-        ));
+        .border_style(Style::default().fg(border_color))
+        .title(Span::styled(" Detail ", title_style));
 
     let Some(session) = session else {
         let empty = Paragraph::new("No session selected.")

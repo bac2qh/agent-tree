@@ -168,13 +168,19 @@ async fn run_loop<B: ratatui::backend::Backend + io::Write>(
         tokio::select! {
             _ = tokio::task::spawn_blocking(|| event::poll(Duration::from_millis(50))) => {
                 while event::poll(Duration::from_millis(0))? {
-                    if let Event::Key(key) = event::read()? {
-                        if key.kind == KeyEventKind::Press {
-                            app.handle_key(key.code)?;
-                            if app.should_quit {
-                                return Ok(());
+                    match event::read()? {
+                        Event::Key(key) => {
+                            if key.kind == KeyEventKind::Press {
+                                app.handle_key(key.code)?;
+                                if app.should_quit {
+                                    return Ok(());
+                                }
                             }
                         }
+                        Event::Mouse(mouse) => {
+                            app.handle_mouse(mouse)?;
+                        }
+                        _ => {}
                     }
                 }
             }

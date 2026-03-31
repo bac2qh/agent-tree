@@ -2,6 +2,7 @@ mod dialogs;
 mod docking;
 mod events;
 mod keys;
+mod mouse;
 
 use ratatui::{
     layout::{Constraint, Direction, Layout},
@@ -27,6 +28,12 @@ pub enum AppMode {
 }
 
 #[derive(Debug, Clone, PartialEq)]
+pub enum Panel {
+    Tree,
+    Detail,
+}
+
+#[derive(Debug, Clone, PartialEq)]
 pub enum NewSessionField {
     Name,
     ProjectDir,
@@ -47,6 +54,10 @@ pub struct App {
     pub input_project_dir: String,
     pub input_group: String,
     pub fzf_open: bool,
+    pub split_percent: u16,
+    pub dragging_split: bool,
+    pub focused_panel: Panel,
+    pub main_area_width: u16,
     pub(crate) tmux: Arc<dyn TmuxOps>,
     pub(crate) event_tx: mpsc::UnboundedSender<AppEvent>,
 }
@@ -79,6 +90,10 @@ impl App {
             input_project_dir: String::new(),
             input_group: String::new(),
             fzf_open: false,
+            split_percent: 35,
+            dragging_split: false,
+            focused_panel: Panel::Tree,
+            main_area_width: 0,
             tmux,
             event_tx: tx,
         }
@@ -108,17 +123,23 @@ impl App {
             .constraints([Constraint::Min(3), Constraint::Length(1)])
             .split(f.area());
 
+        self.main_area_width = chunks[0].width;
+
         if self.docked_id.is_some() {
             tree_panel::render_tree_panel(
                 f,
                 chunks[0],
                 &self.rendered_lines,
                 &mut self.list_state,
+                true,
             );
         } else {
             let main_chunks = Layout::default()
                 .direction(Direction::Horizontal)
-                .constraints([Constraint::Percentage(35), Constraint::Percentage(65)])
+                .constraints([
+                    Constraint::Percentage(self.split_percent),
+                    Constraint::Percentage(100 - self.split_percent),
+                ])
                 .split(chunks[0]);
 
             tree_panel::render_tree_panel(
@@ -126,12 +147,18 @@ impl App {
                 main_chunks[0],
                 &self.rendered_lines,
                 &mut self.list_state,
+                self.focused_panel == Panel::Tree,
             );
 
             let selected_session = self
                 .selected_session_id
                 .and_then(|id| self.session_manager.get(id));
-            detail_panel::render_detail_panel(f, main_chunks[1], selected_session);
+            detail_panel::render_detail_panel(
+                f,
+                main_chunks[1],
+                selected_session,
+                self.focused_panel == Panel::Detail,
+            );
         }
 
         let has_permission = !self.pending_permissions.is_empty();
